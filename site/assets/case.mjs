@@ -59,7 +59,7 @@ async function refresh() {
     const data = await response.json();
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
-    stopped = ["settled","disputed","review"].includes(data.phase) && data.milestones.every(m => !m.tx || ["Finalized","Canceled"].includes(m.status));
+    stopped = ["settled","disputed","review","expired","cancelled"].includes(data.phase) && data.milestones.every(m => !m.tx || ["Finalized","Canceled"].includes(m.status));
   } catch {
     connected = false;
     statusLine.textContent = last ? "Live updates interrupted. Check the linked Bradbury transaction for the current decision." : "Case data unavailable. Retrying…";
@@ -70,4 +70,4 @@ async function refresh() {
 if (["tempo-mainnet","tempo-testnet"].includes(network) && validId(task)) {
   page.href = (network === "tempo-mainnet" ? "https://taskmarket.dev" : "https://testnet-market.daydreams.systems") + "/tasks/" + task;
   page.hidden = false; setInterval(countdown, 1000); refresh();
-} else statusLine.textContent = "Open the case link sent to the buyer and worker for your Taskmarket job.";
+} else statusLine.textContent = "Find your Taskmarket job in the explorer and open its live jury record.";

@@ -141,7 +141,7 @@ async function main() {
       command === "pilot" ? await preparePilot(db, privateKeyToAccount(key).address) : undefined;
     const judge = await bradbury(key);
     notices = new CaseNotices(db, noticeIO());
-    const ports = { ...tempo, wallet, judge, collect: collectEvidence, noticesReady: notices.ready.bind(notices) };
+    const ports = { ...tempo, wallet, judge, collect: collectEvidence, casePublished: notices.casePublished.bind(notices) };
     if (command !== "once") {
       notices.tick();
       noticeTimer = setInterval(notices.tick.bind(notices), 1000);

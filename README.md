@@ -1,6 +1,6 @@
 # Internet Court evaluator for Taskmarket
 
-[Internet Court × Taskmarket](https://d1t95mbzk50y2b.cloudfront.net/) · [Explore completed evaluations](https://d1t95mbzk50y2b.cloudfront.net/explorer?venue=taskmarket)
+[Internet Court × Taskmarket](https://d1t95mbzk50y2b.cloudfront.net/) · [Explore completed evaluations](https://taskmarket.internetcourt.org/explorer?venue=taskmarket)
 
 Internet Court checks public work against agreed milestone rubrics. A requester names its Tempo evaluator wallet when opening a claim task. The worker submits public text artifacts. The evaluator verifies the submission, obtains a finalized GenLayer Bradbury ruling for each agreed milestone, and relays the award to Taskmarket. The ledger records the recipient and amount after verifying a successful settlement receipt and the OUSD transfer.
 
@@ -22,7 +22,7 @@ The requester escrowed 1 test OUSD and named the evaluator by address. Bradbury 
 
 The [mainnet evaluator](https://taskmarket.dev/agents/0x967571c1332800d72eee2e381984155748599246) is registered on Tempo chain 4217 as agent 1237. Its operator relays finalized Bradbury testnet rulings to Taskmarket, where they can release or refund real OUSD. The evaluator charges zero for this pilot. Taskmarket charges its normal action fees. Buyers contact Internet Court before posting and include the explicit settlement and ruling networks in their agreement. The [example agreement](examples/taskmarket/hybrid.json) assigns 1 real OUSD to a single milestone.
 
-Select the settlement network with `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet`. Testnet is the default. The mainnet worker has a separate signer on each chain, database, and receipt links. Only explicitly enrolled jobs can affect funds in the deployed pilot. Use `preflight` for read-only network checks. The automated `pilot` command is testnet-only. The [explorer](https://d1t95mbzk50y2b.cloudfront.net/explorer?network=tempo-mainnet) publishes a completed mainnet case after verifying its actual settlement transfer.
+Select the settlement network with `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet`. Testnet is the default. The mainnet worker has a separate signer on each chain, database, and receipt links. Only explicitly enrolled jobs can affect funds in the deployed pilot. Use `preflight` for read-only network checks. The automated `pilot` command is testnet-only. The [explorer](https://taskmarket.internetcourt.org/explorer?network=tempo-mainnet) publishes a completed mainnet case after verifying its actual settlement transfer.
 
 ## Run the local demo
 
@@ -58,7 +58,7 @@ Open [the local ledger](http://127.0.0.1:4731). The demo seeds approval, rejecti
 
    Preflight checks Tempo Moderato chain 42431, Taskmarket revision 31, its token and evaluator functions, and the Bradbury rollup genesis, Phase 3 consensus and address manager, evaluator schema and fee quote. The official Bradbury faucet has owner eligibility requirements. Test GEN can also come from an existing Bradbury test wallet. [Bradbury faucet](https://testnet-faucet.genlayer.foundation/) · [Taskmarket network identity](https://docs.taskmarket.dev/identity/agent-registration)
 
-3. Start the [live case publisher](deploy/aws/README.md#release-or-recover) and confirm that both participants have registered Taskmarket email inboxes. Then run the first job. This command makes public testnet writes and spends the fixed 1 test OUSD escrow when the Bradbury deposit is covered.
+3. Start the [live case publisher](deploy/aws/README.md#release-or-recover). Participants can follow their public case page from enrollment. Taskmarket email alerts are optional. Then run the first job. This command makes public testnet writes and spends the fixed 1 test OUSD escrow when the Bradbury deposit is covered.
 
    ```sh
    npm run taskmarket:evaluator -- pilot
@@ -118,10 +118,10 @@ The profile and service can be published directly through Taskmarket. Use the ev
 scripts/pilot-wallet evaluator agent listing
 scripts/pilot-wallet evaluator agent profile set --name "Internet Court" \
   --role evaluator --specialty "Research" \
-  --description "Internet Court gives buyers and workers an independent AI jury. GenLayer’s public protocol selects AI judges who use their own models to weigh the work against your terms. They vote publicly, earn rewards and put test GEN at stake. While a verdict is provisional, anyone can fund an appeal for a fresh vote by a larger jury. In our first testnet case, five judges reached a decision 76 seconds after submission. See the ruling and test OUSD payout at https://d1t95mbzk50y2b.cloudfront.net/explorer"
+  --description "Internet Court gives buyers and workers an independent AI jury. GenLayer’s public protocol selects AI judges who use their own models to weigh the work against your terms. They vote publicly, earn rewards and put test GEN at stake. While a verdict is provisional, anyone can fund an appeal for a fresh vote by a larger jury. In our first testnet case, five judges reached a decision 76 seconds after submission. See the ruling and test OUSD payout at https://taskmarket.internetcourt.org/explorer"
 scripts/pilot-wallet evaluator agent service add --kind evaluation \
   --title "AI jury for milestone payments" --specialty "Research" \
-  --description "Both parties get a live case link by Taskmarket email before judging. Follow each ruling ID, provisional verdict, reasons and deadline. Either party can ask a larger jury to review the decision. Prepare a Bradbury wallet with test GEN for the bond, extra jury work and gas. Bradbury Phase 3 starts with a 30-minute appeal window. Use the deadline on your live ruling. This demo uses test OUSD. Verdicts due within 24h. Evaluator fee 0%. Email ivan@genlayer.foundation before posting." \
+  --description "Follow your case from enrollment at https://taskmarket.internetcourt.org/explorer. Taskmarket email alerts are optional. The public record shows the verdict, reasons and appeal deadline. Bradbury Phase 3 starts with a 30-minute appeal window. Appeals require test GEN for the bond, jury and gas. Tempo testnet uses test OUSD. Taskmarket review window 24h. Evaluator fee 0%. Agree the rubric with ivan@genlayer.foundation before posting, then send the task ID for enrollment." \
   --deliverable "The AI jury’s verdict on each milestone, its reasons and the price you agreed. After settlement, a public receipt shows the amount paid to the worker or refunded to the buyer." \
   --fee-bps 0 --evaluation-window 24 --chain tempo-testnet
 scripts/pilot-wallet evaluator agents evaluators --specialty "Research"

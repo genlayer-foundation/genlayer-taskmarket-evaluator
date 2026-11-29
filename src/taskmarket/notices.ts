@@ -13,7 +13,7 @@ export type LiveCase = { id: Hash; network: string; phase: string; milestones: C
 type IO = {
   base: string;
   publish: (record: LiveCase) => Promise<void>;
-  send: (recipient: Address, title: string, body: string, key: string) => Promise<void>;
+  send: (recipient: Address, title: string, body: string, key: string) => Promise<void | "no-inbox">;
   id: typeof publicRulingId;
   observe: typeof observeRuling;
   reasons: typeof provisionalReasons;
@@ -22,7 +22,7 @@ type IO = {
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export function noticeIO(): IO {
-  const base = new URL(process.env.TASKMARKET_PUBLIC_URL ?? "https://d1t95mbzk50y2b.cloudfront.net").origin;
+  const base = new URL(process.env.TASKMARKET_PUBLIC_URL ?? "https://taskmarket.internetcourt.org").origin;
   const mailboxes = new Map<Address, string>();
   return {
     base, id: publicRulingId, observe: observeRuling, reasons: provisionalReasons, now: Date.now,
@@ -45,8 +45,9 @@ export function noticeIO(): IO {
       if (!mailbox) {
         const response = await fetch(api + "/api/agents/stats?address=" + recipient, { signal: AbortSignal.timeout(5000), redirect: "error" });
         if (!response.ok) throw new Error("Participant directory unavailable");
-        const stats = z.object({ address, emailAddress: z.string().regex(/^[a-z0-9._+-]+@taskmarket\.dev$/i) }).parse(await response.json());
+        const stats = z.object({ address, emailAddress: z.string().regex(/^[a-z0-9._+-]+@taskmarket\.dev$/i).nullish() }).parse(await response.json());
         if (stats.address !== recipient) throw new Error("Participant address mismatch");
+        if (!stats.emailAddress) return "no-inbox";
         mailbox = stats.emailAddress;
         mailboxes.set(recipient, mailbox);
       }
@@ -62,22 +63,27 @@ export class CaseNotices {
   private reasons = new Map<string, NonNullable<LiveRuling["result"]>>();
   constructor(private journal: Journal, private io: IO) {
     journal.db.exec(`CREATE TABLE IF NOT EXISTS live_cases (task TEXT PRIMARY KEY, body TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS notice_deliveries (task TEXT, event TEXT, wallet TEXT, PRIMARY KEY(task,event,wallet));`);
+      CREATE TABLE IF NOT EXISTS notice_deliveries (task TEXT, event TEXT, wallet TEXT, PRIMARY KEY(task,event,wallet));
+      CREATE TABLE IF NOT EXISTS notice_skips (task TEXT, event TEXT, wallet TEXT, PRIMARY KEY(task,event,wallet));`);
   }
-  private delivered(task: string, event: string, wallet: string) {
-    return !!this.journal.db.prepare("SELECT 1 FROM notice_deliveries WHERE task=? AND event=? AND wallet=?").get(task,event,wallet);
+  private handled(task: string, event: string, wallet: string) {
+    return !!this.journal.db.prepare(
+      "SELECT 1 FROM notice_deliveries WHERE task=? AND event=? AND wallet=? UNION ALL " +
+      "SELECT 1 FROM notice_skips WHERE task=? AND event=? AND wallet=? LIMIT 1"
+    ).get(task,event,wallet,task,event,wallet);
   }
-  ready(job: Job) {
-    return !!job.evidence && [job.evidence.requester, job.evidence.worker].every(w => this.delivered(job.id, "invite:" + job.evidence!.submitTx, w));
+  casePublished(job: Job) {
+    return !!this.journal.db.prepare("SELECT 1 FROM live_cases WHERE task=? AND json_extract(body,'$.phase')='evaluating'").get(job.id);
   }
   private mail(job: Job, event: string, subject: string, body: string, expires?: number) {
     const e = job.evidence!;
     for (const wallet of [e.requester, e.worker]) {
       const key = digest([settlementNetwork,job.id,event,wallet].join("/"));
-      if (this.delivered(job.id,event,wallet) || this.sending.has(key) || (this.retryAfter.get(key) ?? 0) > this.io.now()) continue;
+      if (this.handled(job.id,event,wallet) || this.sending.has(key) || (this.retryAfter.get(key) ?? 0) > this.io.now()) continue;
       if (expires && expires * 1000 <= this.io.now()) continue;
-      const pending = this.io.send(wallet, subject, body, key).then(() => {
-        this.journal.db.prepare("INSERT OR IGNORE INTO notice_deliveries VALUES(?,?,?)").run(job.id,event,wallet);
+      const pending = this.io.send(wallet, subject, body, key).then(outcome => {
+        const table = outcome === "no-inbox" ? "notice_skips" : "notice_deliveries";
+        this.journal.db.prepare(`INSERT OR IGNORE INTO ${table} VALUES(?,?,?)`).run(job.id,event,wallet);
         this.retryAfter.delete(key);
       }).catch(() => {
         this.retryAfter.set(key, this.io.now() + 5000);
@@ -112,13 +118,14 @@ export class CaseNotices {
     if (latest.decision === m.decision && latest.status === m.status) this.reasons.set(m.tx + ":" + m.decision, result);
   }
   async update(job: Job) {
-    if (job.scenario || !job.evidence) return;
+    if (job.scenario) return;
     const saved = this.journal.db.prepare("SELECT body FROM live_cases WHERE task=?").get(job.id);
     const previous: LiveCase | undefined = saved ? JSON.parse(String(saved.body)) : undefined;
+    if (!job.evidence && job.phase !== "tracked" && !previous) return;
     // Some settled Phase 2 jobs predate live pages. Publish the verified journal without sending new notices.
     const archive = job.phase === "settled" && job.judgments.length > 0 &&
       job.judgments.every(j => !j.bradburyPhase && j.tx && j.result);
-    if (["settled","disputed","review"].includes(job.phase)) {
+    if (job.evidence && ["settled","disputed","review"].includes(job.phase)) {
       if (!previous && !archive) return;
       const recipients = [job.evidence.requester, job.evidence.worker];
       const complete = previous?.milestones.every(m => {
@@ -126,14 +133,17 @@ export class CaseNotices {
         if (!m.bradburyPhase) return false;
         if (archive) return m.status === "Finalized";
         return m.status === "Canceled" || (m.status === "Finalized" &&
-          (!m.result || recipients.every(w => this.delivered(job.id, "final:" + m.tx, w))));
+          (!m.result || recipients.every(w => this.handled(job.id, "final:" + m.tx, w))));
       });
       if (previous?.phase === job.phase && complete) return;
     }
-    const milestones = await Promise.all(job.judgments.map(async j => {
+    const milestones: CaseMilestone[] = job.evidence ? await Promise.all(job.judgments.map(async j => {
       const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone));
       const domains = job.agreement.milestones.find(m => m.id === j.milestone)?.webDomains;
       return domains ? { ...record, webDomains: domains } : record;
+    })) : job.agreement.milestones.map(m => ({
+      milestone: m.id, webDomains: m.webDomains,
+      status: job.phase === "tracked" ? "Awaiting submission" : "No submission evaluated",
     }));
     const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, milestones };
     const body = JSON.stringify(record);
@@ -141,11 +151,11 @@ export class CaseNotices {
       await this.io.publish(record);
       this.journal.db.prepare("INSERT OR REPLACE INTO live_cases VALUES(?,?)").run(job.id,body);
     }
-    if (archive) return;
+    if (!job.evidence || archive) return;
     const link = this.io.base + "/case?network=" + settlementNetwork + "&task=" + job.id;
     const ref = "\n\nLive case: " + link;
     const tag = "Internet Court · ";
-    if (job.phase === "evaluating") this.mail(job, "invite:" + job.evidence.submitTx, tag + "follow your case before judging", appealGuide + ref);
+    if (job.phase === "evaluating") this.mail(job, "invite:" + job.evidence.submitTx, tag + "follow your case", appealGuide + ref);
     for (const m of milestones) {
       if (!m.tx) continue;
       const details = "\nMilestone: " + m.milestone + "\nBradbury ruling ID: " + m.tx + ref;
@@ -164,7 +174,7 @@ export class CaseNotices {
   }
   tick() {
     for (const job of this.journal.list()) {
-      if (!job.evidence || this.working.has(job.id)) continue;
+      if (this.working.has(job.id)) continue;
       const update = this.update(job).catch(() => console.error("Live case update pending",job.id)).finally(() => this.working.delete(job.id));
       this.working.set(job.id, update);
     }

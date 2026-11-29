@@ -73,7 +73,7 @@ function validRecord(row, group) {
 
 function milestones(row, snapshot) {
   return row.rulings.map(r => {
-    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : "Awaiting jury"};
+    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : (snapshot?.phase ?? row.phase) === "tracked" ? "Awaiting submission" : "Awaiting jury"};
     if (r.result) return {...base, status: "Finalized", result: {verdict: r.result, reasoning: r.reason}};
     const m = snapshot?.milestones.find(item => item.milestone === r.milestone);
     if (!m || !transaction.test(m.tx) || (r.tx && m.tx !== r.tx)) return base;
@@ -95,9 +95,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   const decision = stage === "provisional" && ms.length === 1 ? milestoneLabel(ms[0]) : juryLabels[stage];
   card.append(meta, element("h2", decision), element("p", headline, "case-brief"));
   if (stage === "enrolled" || stage === "submitted") {
-    const guide = element("p", "The buyer and worker each need a Taskmarket inbox. After submission, judging starts once both inboxes receive the case link. Register from your own task wallet with ");
-    guide.append(element("code", "taskmarket --network " + (row.network === "tempo-mainnet" ? "tempo" : "tempo-testnet") + " email register"), ".");
-    card.append(guide);
+    card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
   if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));
   const reasoning = element("div", undefined, "reasons");
@@ -110,7 +108,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   const links = element("div", undefined, "case-links");
   const permalink = "/explorer?case=" + row.id + "&network=" + row.network;
   links.append(link("Link to this case", permalink));
-  if (live.has(key)) links.append(link("Follow live jury record", "/case?network=" + row.network + "&task=" + row.id));
+  if (inProgress || live.has(key)) links.append(link("Follow live jury record", "/case?network=" + row.network + "&task=" + row.id));
   if (ms.length === 1)
     for (const receipt of rulingLinks(ms[0])) links.append(link(receipt.label, receipt.url));
   const detail = element("details");
@@ -218,7 +216,7 @@ async function readLive(row) {
     staleLive.delete(key);
     nextLiveCheck.delete(key);
   } catch {
-    // Newly enrolled cases have no public jury file until the worker receives evidence.
+    // The first upload may still be in flight when the index lists a new case.
     if (live.has(key)) staleLive.add(key);
     if (row.phase === "tracked") nextLiveCheck.set(key, Date.now() + 20000);
   }

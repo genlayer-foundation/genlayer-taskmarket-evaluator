@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advance } from "./engine.js";
+import { CaseNotices } from "./notices.js";
 import { example, fixtureAddress, runExample, simulation, type Scenario } from "./demo.js";
 import { Journal, publicJob } from "./store.js";
 import { agreementSchema, digest, type Job } from "./model.js";
@@ -32,6 +33,30 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
+  it("publishes the case from enrollment and judges a submission with neither mailbox registered", async () => {
+    const h = harness();
+    const io = {base: "https://court.example", now: Date.now, publish: vi.fn().mockResolvedValue(undefined),
+      send: vi.fn().mockResolvedValue("no-inbox"), id: vi.fn(), observe: vi.fn(), reasons: vi.fn()};
+    const notices = new CaseNotices(db, io);
+    h.p.casePublished = job => notices.casePublished(job);
+    notices.tick(); await notices.drain();
+    expect(io.publish.mock.calls[0][0]).toMatchObject({phase:"tracked", milestones:[{status:"Awaiting submission"}]});
+    expect(io.send).not.toHaveBeenCalled();
+
+    await h.tick();
+    io.publish.mockRejectedValueOnce(new Error("page upload failed"));
+    await expect(notices.update(h.get())).rejects.toThrow("page upload failed");
+    await h.tick();
+    expect(h.counts().deployments).toBe(0);
+    await notices.update(h.get()); await notices.drain();
+    await notices.update(h.get()); await notices.drain();
+    expect(io.send).toHaveBeenCalledTimes(2);
+    expect(db.db.prepare("SELECT COUNT(*) AS n FROM notice_deliveries").get()?.n).toBe(0);
+    await h.tick();
+    expect(h.counts().deployments).toBe(1);
+    await h.tick();
+    expect(h.get().judgments[0].result?.verdict).toBe("approve");
+  });
   it.each([[5, "expired"], [6, "cancelled"]] as const)("archives unsubmitted tasks in terminal state %s, including old review holds", async (status, expected) => {
     const h = harness();
     Object.assign(h.s.task, {status, reward: 0n, deliverable: zeroHash});

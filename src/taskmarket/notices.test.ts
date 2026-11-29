@@ -26,7 +26,7 @@ describe("participant appeal notices", () => {
       expect(io.send).not.toHaveBeenCalled();
     } finally { db.close(); rmSync(folder,{recursive:true,force:true}); }
   });
-  it("requires both invitations, publishes the ID before a decision, and deduplicates each round across restarts", async () => {
+  it("publishes the ID and appeal deadline even during a mail outage and deduplicates each round across restarts", async () => {
     const folder = mkdtempSync(join(tmpdir(), "court-notices-"));
     const db = new Journal(join(folder,"journal"));
     try {
@@ -50,13 +50,13 @@ describe("participant appeal notices", () => {
       const service = new CaseNotices(db,io);
       io.publish.mockRejectedValueOnce(new Error("storage unavailable"));
       await expect(service.update(job)).rejects.toThrow();
+      expect(service.casePublished(job)).toBe(false);
       expect(io.send).not.toHaveBeenCalled();
       await service.update(job); await service.drain();
-      expect(service.ready(job)).toBe(false);
+      expect(service.casePublished(job)).toBe(true);
       expect(snapshots.at(-1)?.milestones[0].webDomains).toEqual(["docs.genlayer.com"]);
       blocked = false; clock += 6000;
       await service.update(job); await service.drain();
-      expect(service.ready(job)).toBe(true);
       expect(io.send.mock.calls.filter(([wallet])=>wallet === job.evidence!.requester)).toHaveLength(1);
       txId = tx;
       job.judgments[0].evmTx = evmTx;
