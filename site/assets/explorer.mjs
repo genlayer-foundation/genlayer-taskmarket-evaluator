@@ -94,6 +94,11 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
     row.brief.slice(0,157).replace(/\s+\S*$/, "") + "…";
   const decision = stage === "provisional" && ms.length === 1 ? milestoneLabel(ms[0]) : juryLabels[stage];
   card.append(meta, element("h2", decision), element("p", headline, "case-brief"));
+  if (stage === "enrolled" || stage === "submitted") {
+    const guide = element("p", "The buyer and worker each need a Taskmarket inbox. After submission, judging starts once both inboxes receive the case link. Register from your own task wallet with ");
+    guide.append(element("code", "taskmarket --network " + (row.network === "tempo-mainnet" ? "tempo" : "tempo-testnet") + " email register"), ".");
+    card.append(guide);
+  }
   if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));
   const reasoning = element("div", undefined, "reasons");
   for (const m of ms) {
