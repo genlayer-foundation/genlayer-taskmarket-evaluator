@@ -141,7 +141,7 @@ export type Job = {
   id: Hash;
   scenario?: string;
   agreement: Agreement;
-  phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled";
+  phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled";
   evidence?: Evidence;
   judgments: Judgment[];
   decision?: Decision;

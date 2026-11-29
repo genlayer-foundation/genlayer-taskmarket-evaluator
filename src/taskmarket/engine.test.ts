@@ -32,6 +32,31 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
+  it.each([[5, "expired"], [6, "cancelled"]] as const)("archives unsubmitted tasks in terminal state %s, including old review holds", async (status, expected) => {
+    const h = harness();
+    Object.assign(h.s.task, {status, reward: 0n, deliverable: zeroHash});
+    for (const phase of ["tracked", "review"] as const) {
+      db.save({...h.get(), phase, message:"Previously held"});
+      await h.tick();
+      expect(h.get().phase).toBe(expected);
+      expect(h.get().message).toBeUndefined();
+    }
+    h.p.state = vi.fn();
+    await h.tick();
+    expect(h.p.state).not.toHaveBeenCalled();
+    expect(h.counts()).toEqual({writes:0, finalizations:0, deployments:0});
+  });
+  it("preserves a review hold when a submission exists or the chain cannot confirm closure", async () => {
+    const h = harness();
+    h.s.task.status = 5;
+    db.save({...h.get(), phase:"review", message:"Needs investigation"});
+    await h.tick();
+    expect(h.get().phase).toBe("review");
+    h.p.state = vi.fn().mockRejectedValue(new Error("offline"));
+    await h.tick();
+    expect(h.get().message).toBe("Needs investigation");
+    expect(h.counts()).toEqual({writes:0, finalizations:0, deployments:0});
+  });
   it("uses a stable UUID per paid operation accepted by the Taskmarket API", () => {
     const id = operationId("evaluate-task-a");
     expect(id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-5[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);

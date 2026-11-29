@@ -2,6 +2,7 @@
 """Bootstrap the evaluator's two credentials and monitor its local SQLite database."""
 import datetime
 import hashlib
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
 import json
 import os
@@ -111,6 +112,7 @@ def receipt_feed(database, chain=42431):
     rows = database.execute("""
         SELECT record FROM jobs
         WHERE json_extract(record, '$.scenario') IS NULL
+          AND json_extract(record, '$.phase') NOT IN ('expired', 'cancelled')
           AND (json_extract(record, '$.evidence.chainId') = ?
                OR (json_extract(record, '$.evidence') IS NULL AND ? = ?
                    AND COALESCE(json_extract(record, '$.agreement.settlementNetwork'), ?) = ?))
@@ -190,12 +192,24 @@ def approaching_deadline(job, chain):
         return False
     api = "https://api.taskmarket.dev" if chain == 4217 else "https://testnet-api-market.daydreams.systems"
     url = api + "/api/tasks/" + job["id"] + "?chainId=" + str(chain)
-    with urllib.request.urlopen(url, timeout=8) as response:
-        deadline = json.load(response).get("evaluatorDeadline")
-    if deadline is None:
-        return False
-    due = datetime.datetime.fromisoformat(deadline.replace("Z", "+00:00"))
-    return (due - datetime.datetime.now(datetime.timezone.utc)).total_seconds() <= 7200
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "InternetCourt-Monitor/1.0 (+https://taskmarket.internetcourt.org)",
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            task = json.load(response)
+        if task["id"] != job["id"] or task["chainId"] != chain:
+            raise ValueError("Taskmarket returned a different task or network")
+        deadline = task["evaluatorDeadline"]
+        if deadline is None:
+            return False
+        due = datetime.datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+        return (due - datetime.datetime.now(datetime.timezone.utc)).total_seconds() <= 7200
+    except (OSError, HTTPException, KeyError, ValueError, TypeError, AttributeError) as error:
+        # Flag an unknown deadline while continuing to publish cases and check worker health.
+        print(f"Deadline check failed for {job['id']} on {chain}: {error}", file=sys.stderr)
+        return True
 
 
 def worker_has_lock(root):

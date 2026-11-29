@@ -183,6 +183,8 @@ async function main() {
           console.log(JSON.stringify(publicJob(job), null, 2));
           return;
         }
+        if (["expired", "cancelled"].includes(job.phase))
+          throw new Error("Pilot task " + job.phase + " before evaluation");
         if (["disputed", "review"].includes(job.phase))
           throw new Error("Pilot needs attention: " + (job.message ?? job.phase));
       }

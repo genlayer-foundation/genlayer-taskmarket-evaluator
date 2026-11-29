@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 from pathlib import Path
 import sqlite3
@@ -19,6 +20,15 @@ class PublicReceiptsTest(unittest.TestCase):
 
     def save(self, key, job):
         self.db.execute("INSERT INTO jobs VALUES (?, ?)", (key, json.dumps(job)))
+
+    def test_deadline_check_identifies_itself_and_flags_an_unavailable_deadline(self):
+        job = {"id": self.job["id"], "phase": "tracked"}
+        task = {"id": job["id"], "chainId": 4217, "evaluatorDeadline": None}
+        with patch.object(host.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(task).encode())) as get:
+            self.assertFalse(host.approaching_deadline(job, 4217))
+            self.assertIn("InternetCourt-Monitor", get.call_args.args[0].get_header("User-agent"))
+        with patch.object(host.urllib.request, "urlopen", side_effect=OSError("unavailable")), patch("sys.stderr"):
+            self.assertTrue(host.approaching_deadline(job, 4217))
 
     def test_only_live_settled_jobs_and_explicit_public_fields(self):
         self.job["judgments"][0]["signed"] = "private-signed-bytes"
@@ -118,6 +128,10 @@ class PublicReceiptsTest(unittest.TestCase):
         job = {k: self.job[k] for k in ("id", "agreement", "updated")}
         job.update(phase="tracked", judgments=[])
         self.save("enrolled", job)
+        for phase in ("expired", "cancelled"):
+            closed = {**job, "phase": phase}
+            self.save(phase, closed)
+            self.assertFalse(host.approaching_deadline(closed, 42431))
         self.save("demo", {**job, "scenario": "approval"})
         self.save("wrong-terms", {**job, "agreement": {**job["agreement"], "settlementNetwork": "tempo-mainnet"}})
         feed = host.receipt_feed(self.db)

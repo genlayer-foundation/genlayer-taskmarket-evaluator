@@ -23,6 +23,8 @@ const labels: Record<string, string> = {
   ready: "Ready to relay",
   tracked: "Awaiting work",
   review: "Settlement paused",
+  expired: "Expired before evaluation",
+  cancelled: "Cancelled before evaluation",
 };
 function ousd(raw: string, mode: Mode) {
   const value = BigInt(raw);

@@ -33,7 +33,10 @@ function assertTerms(job: Job, s: MarketState, wallet: Address) {
     throw new Review("Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms");
 }
 export async function advance(job: Job, p: Ports, persist: () => void) {
-  if (job.phase === "review" || job.phase === "settled" || job.phase === "disputed") return;
+  if (["settled", "disputed", "expired", "cancelled"].includes(job.phase)) return;
+  const held = job.phase === "review";
+  const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
+  if (held && !beforeEvaluation) return;
   const save = () => {
     delete job.message;
     persist();
@@ -41,6 +44,15 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
   try {
     const s = await p.state(job.id);
     if (s.task.id === zeroHash) return;
+    // Closing an unsubmitted task releases escrow. Its remaining reward can legitimately be zero.
+    if ((job.phase === "tracked" || held) && beforeEvaluation && s.task.id === job.id &&
+        s.task.mode === claimMode && s.config.evaluator.toLowerCase() === p.wallet &&
+        !s.verdict.issued && s.task.deliverable === zeroHash && [5, 6].includes(s.task.status)) {
+      job.phase = s.task.status === 5 ? "expired" : "cancelled";
+      save();
+      return;
+    }
+    if (held) return;
     if (s.task.status === 9) {
       job.phase = "disputed";
       save();
@@ -124,6 +136,7 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
     else job.evaluateTx = await p.relay(job, "evaluate");
     save();
   } catch (err) {
+    if (held) return; // A failed status lookup leaves the original review reason intact.
     if (err instanceof Review) job.phase = "review";
     const message =
       err instanceof Error && "shortMessage" in err && typeof err.shortMessage === "string"
