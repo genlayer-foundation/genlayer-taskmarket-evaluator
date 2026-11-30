@@ -1,4 +1,7 @@
+export {observeDispute} from "./nativeDisputes.js";
 import {readProject} from "./projects.js";
+import { verifySettlement } from "./settlementProof.js";
+export { verifySettlement } from "./settlementProof.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -206,52 +209,6 @@ export async function submissionBlock(tx: Hash, id: Hash, worker: Address, deliv
     throw new Review("Submission receipt does not bind this task, worker and deliverable");
   return r.blockNumber;
 }
-export function verifySettlement(job: Job, r: Awaited<ReturnType<typeof receipt>>): Settlement {
-  const { decision: d, evidence: e } = job;
-  if (!d || !e || r.status !== "success")
-    throw new Review("Settlement lacks a successful receipt and decision");
-  const logs = r.logs.filter((l) => l.address.toLowerCase() === diamond.toLowerCase());
-  const reject = d.verdict === "reject";
-  const recipient = reject ? e.requester : d.worker;
-  const amount = reject
-    ? job.agreement.milestones.reduce((n, m) => n + BigInt(m.awardUnits), 0n)
-    : BigInt(d.awardUnits);
-  const outcome = reject
-    ? parseEventLogs({ abi: events, eventName: "TaskCancelled", logs }).some(
-        (l) =>
-          l.args.taskId === job.id &&
-          l.args.requester.toLowerCase() === recipient &&
-          l.args.refundAmount === amount,
-      )
-    : parseEventLogs({ abi: events, eventName: "TaskCompleted", logs }).some(
-        (l) =>
-          l.args.taskId === job.id &&
-          l.args.requester.toLowerCase() === e.requester &&
-          l.args.worker.toLowerCase() === recipient &&
-          l.args.workerPayment === amount,
-      );
-  const transferred = parseEventLogs({
-    abi: events,
-    eventName: "Transfer",
-    logs: r.logs.filter((l) => l.address.toLowerCase() === token),
-  }).some(
-    (l) =>
-      l.args.from.toLowerCase() === diamond.toLowerCase() &&
-      l.args.to.toLowerCase() === recipient &&
-      l.args.value === amount,
-  );
-  if (!outcome || !transferred)
-    throw new Review(
-      "Settlement event or OUSD transfer differs from the expected task, recipient or amount",
-    );
-  return {
-    tx: r.transactionHash,
-    block: String(r.blockNumber),
-    recipient,
-    units: String(amount),
-    kind: reject ? "refund" : "payment",
-  };
-}
 // A buyer can reject directly after an evaluator timeout. Keep that decision separate from the jury.
 export function verifyRequesterRejection(job: Job, timeout: Awaited<ReturnType<typeof receipt>>,
   rejection: Awaited<ReturnType<typeof receipt>>): RequesterResolution {
@@ -315,10 +272,15 @@ export async function verifySent(tx: Hash) {
   }
 }
 export async function settlement(job: Job): Promise<Settlement | undefined> {
-  if (job.finalizeTx) return verifySettlement(job, await receipt(job.finalizeTx));
+  const known = job.settlement?.tx ?? job.finalizeTx;
+  const tip = await finalizedHeight();
+  if (known) {
+    const r = await receipt(known);
+    if (r.blockNumber <= tip) return verifySettlement(job, r);
+    return;
+  }
   // Another actor can finalize. Search bounded windows from the verified submission and resume the cursor.
   const fromBlock = BigInt(job.cursor ?? job.evidence!.submitBlock);
-  const tip = await client.getBlockNumber();
   if (fromBlock > tip) return;
   const toBlock = tip < fromBlock + 19999n ? tip : fromBlock + 19999n;
   const event =

@@ -68,6 +68,25 @@ class PublicReceiptsTest(unittest.TestCase):
         for private in ("private-signed-bytes", "internal-error", "submission.md"):
             self.assertNotIn(private, json.dumps(feed))
 
+    def test_project_and_dispute_evidence_exposes_distinct_receipts_and_all_recipients(self):
+        fund_tx, appeal_tx = "0x" + "1" * 64, "0x" + "2" * 64
+        worker = self.job["evidence"]["worker"]
+        self.job["project"] = {"id": "77", "fundingTx": fund_tx, "internal_field": "keep-private"}
+        self.job["nativeDispute"] = {"appealTx": appeal_tx, "appellant": worker, "resolver": worker,
+                                     "status": "changed", "appealedAt": 100, "resolverDeadline": 200,
+                                     "lapseEligibleAt": 201, "resolutionAt": 150, "verdict": "partial",
+                                     "resolutionTx": self.job["settlement"]["tx"]}
+        self.job["settlement"]["transfers"] = [{"role": "worker", "recipient": worker, "units": "700000"},
+                                              {"role": "project_refund", "recipient": self.job["evidence"]["requester"], "units": "300000"}]
+        self.save("verified", self.job)
+        row, = host.receipt_feed(self.db)["evaluations"]
+        self.assertEqual(row["projectFunding"], {"projectId": "77", "tx": fund_tx})
+        self.assertEqual(row["nativeDispute"]["appealTx"], appeal_tx)
+        self.assertEqual(row["settlement"]["tx"], row["settlementTx"])
+        self.assertEqual(row["settlement"]["transfers"], self.job["settlement"]["transfers"])
+        self.assertNotIn("keep-private", json.dumps(row))
+        self.assertFalse(host.valid_lifecycle({"settlement": dict(row["settlement"], private_field="unknown")}))
+
     def test_bounty_rulings_identify_each_entry_and_a_missed_cutoff_has_no_verdict(self):
         self.job["agreement"]["mode"] = "bounty"
         prize = self.job["judgments"][0]

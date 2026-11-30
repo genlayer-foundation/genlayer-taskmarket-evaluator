@@ -65,6 +65,49 @@ def valid_jury_fields(item):
     return True
 
 
+TRANSFER_ROLES = {"worker", "buyer_refund", "project_refund", "evaluator_fee", "returned_evaluator_fee", "worker_rejection_fee"}
+
+
+def valid_lifecycle(row):
+    def hex_value(value, length):
+        return isinstance(value, str) and bool(re.fullmatch(r"0x[0-9a-f]{%d}" % length, value))
+
+    if "projectFunding" in row:
+        p = row["projectFunding"]
+        if (not isinstance(p, dict) or set(p) != {"projectId", "tx"} or not isinstance(p["projectId"], str)
+                or not re.fullmatch(r"[1-9][0-9]{0,77}", p["projectId"]) or not hex_value(p["tx"], 64)):
+            return False
+    if "settlement" in row:
+        receipt = row["settlement"]
+        if (not isinstance(receipt, dict) or set(receipt) != {"tx", "transfers"} or not hex_value(receipt["tx"], 64)
+                or not isinstance(receipt["transfers"], list) or not receipt["transfers"]):
+            return False
+        for leg in receipt["transfers"]:
+            if (not isinstance(leg, dict) or set(leg) != {"role", "recipient", "units"} or leg["role"] not in TRANSFER_ROLES
+                    or not hex_value(leg["recipient"], 40) or not re.fullmatch(r"[1-9][0-9]{0,77}", leg["units"])):
+                return False
+    if "marketAppeal" in row:
+        window = row["marketAppeal"]
+        if (not isinstance(window, dict) or set(window) != {"evaluatedTx", "deadline", "resolver"}
+                or not hex_value(window["evaluatedTx"], 64) or not hex_value(window["resolver"], 40)
+                or type(window["deadline"]) is not int or not 0 < window["deadline"] < 10**11):
+            return False
+    if "nativeDispute" in row:
+        d = row["nativeDispute"]
+        base = {"status", "appealTx", "appellant", "resolver", "appealedAt", "resolverDeadline", "lapseEligibleAt"}
+        end = {"resolutionTx", "resolutionAt", "verdict"}
+        if not isinstance(d, dict) or d.get("status") not in {"open", "upheld", "changed", "lapsed", "settled_unclassified"}:
+            return False
+        if (set(d) != (base if d["status"] == "open" else base | end) or not hex_value(d["appealTx"], 64)
+                or not all(hex_value(d[k], 40) for k in ("resolver", "appellant"))
+                or not all(type(d[k]) is int and 0 < d[k] < 10**11 for k in ("appealedAt", "resolverDeadline", "lapseEligibleAt"))):
+            return False
+        if d["status"] != "open" and (not hex_value(d["resolutionTx"], 64) or type(d["resolutionAt"]) is not int
+                                       or d["verdict"] not in {"approve", "partial", "reject"}):
+            return False
+    return True
+
+
 def serve_cases(bucket, network, socket_path):
     if network not in ("tempo-testnet", "tempo-mainnet"):
         raise ValueError("Unknown settlement network")
@@ -78,7 +121,8 @@ def serve_cases(bucket, network, socket_path):
                 if not 0 < size <= 512_000:
                     return self.send_error(413)
                 record = json.loads(self.rfile.read(size))
-                if (set(record) - {"id", "network", "phase", "milestones", "bounty"} or
+                if (set(record) - {"id", "network", "phase", "milestones", "bounty", "nativeDispute", "marketAppeal", "settlement", "projectFunding"} or
+                        not valid_lifecycle(record) or
                         not {"id", "network", "phase", "milestones"} <= set(record) or
                         record["network"] != network or record["id"] != self.path[1:]):
                     return self.send_error(400)
@@ -212,6 +256,26 @@ def receipt_feed(database, chain=42431):
             "brief": job["agreement"]["brief"],
             "rulings": [],
         }
+        proof = {}
+        project = job.get("project")
+        if project:
+            proof["projectFunding"] = {"projectId": project.get("id"), "tx": project.get("fundingTx")}
+        if job.get("marketAppeal"):
+            proof["marketAppeal"] = job["marketAppeal"]
+        if job.get("nativeDispute"):
+            proof["nativeDispute"] = job["nativeDispute"]
+        receipt = job.get("settlement", {})
+        if job["phase"] == "settled" and receipt.get("transfers"):
+            proof["settlement"] = {"tx": receipt["tx"], "transfers": receipt["transfers"]}
+        requester_resolution = job.get("requesterResolution")
+        if job["phase"] == "settled" and requester_resolution and job.get("evidence"):
+            proof["settlement"] = {"tx": requester_resolution["tx"], "transfers": [
+                {"role": role, "recipient": job["evidence"][party], "units": requester_resolution[amount]}
+                for role, party, amount in (("buyer_refund", "requester", "refundUnits"),
+                                            ("worker_rejection_fee", "worker", "workerFeeUnits"))
+                if int(requester_resolution[amount]) > 0]}
+        if valid_lifecycle(proof):
+            row.update(proof)
         by_milestone = {j["milestone"]: j for j in judgments}
         if job["agreement"].get("mode") == "bounty":
             row["mode"] = "bounty"
@@ -246,13 +310,13 @@ def receipt_feed(database, chain=42431):
             in_progress.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
         elif job["phase"] == "settled" and job.get("requesterResolution"):
             receipt = job["requesterResolution"]
-            evaluations.append(dict(row, completedAt=job["updated"], verdict="needs_review",
+            evaluations.append(dict(row, completedAt=job.get("completedAt", job["updated"]), verdict="needs_review",
                                     settledBy="requester", settlementKind="refund", amountUnits=receipt["refundUnits"],
                                     workerFeeUnits=receipt["workerFeeUnits"], timeoutTx=receipt["timeoutTx"],
                                     settlementTx=receipt["tx"]))
         elif job["phase"] == "settled":
             receipt = job["settlement"]
-            evaluations.append(dict(row, completedAt=job["updated"], verdict=job["decision"]["verdict"],
+            evaluations.append(dict(row, completedAt=job.get("completedAt", job["updated"]), verdict=job["decision"]["verdict"],
                                     settlementKind=receipt["kind"], amountUnits=receipt["units"], settlementTx=receipt["tx"]))
         else:
             verdict = (job.get("decision") or {}).get("verdict")

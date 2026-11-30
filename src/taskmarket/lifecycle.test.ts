@@ -1,0 +1,109 @@
+import {readFileSync} from "node:fs";
+import {describe,it,expect,vi} from "vitest";
+import {encodeAbiParameters,encodeEventTopics,encodeFunctionData,parseAbi,zeroAddress,type Hash,type Address,type TransactionReceipt} from "viem";
+import {chainId,diamond,ousd,digest,type Job} from "./model.js";
+import {verifySettlement} from "./settlementProof.js";
+import {verifyPublicProject,verifyProjectFunding, type ChainProject} from "./projects.js";
+import {appealRecord,resolvedBy,observeDispute,settlementCall} from "./nativeDisputes.js";
+import {advance,type Ports} from "./engine.js";
+
+const buyer="0x8d1d58d5869b360156ce574239528226c80657bd",worker="0xfa3353b21e13e41f4e221ad6010ff782c7bcc390";
+const evaluator="0x1380a30dc76b58580101e240b80c25134944b20f", pool="0xb66af014c739246cf3c58da0afcab1339cb10b30";
+const id:Hash="0xfba0f27c40194a9e99b9a25fe8e6f265b65fc6f6e64bbac66ee9c7fab4d1eaf1";
+const projectId:Hash="0x487a196dc904ebf917a19a599a75d26025fd476e0b63ca31c53706983bdf30e8";
+const project:ChainProject={id:"77",controllers:[buyer],recordRequester:buyer,owner:buyer,creator:buyer,operator:zeroAddress,pool,booked:1000000n,reward:1000000n,tracked:true};
+function fixture(name:string):TransactionReceipt {
+  const raw=JSON.parse(readFileSync(new URL("./testdata/"+name+".json",import.meta.url),"utf8"));
+  return {...raw,blockNumber:BigInt(raw.blockNumber),status:raw.status==="0x1"?"success":"reverted"};
+}
+function job():Job {
+  return {id,agreement:{rewardUnits:"1000000",evaluatorFeeBps:0},evidence:{taskId:id,requester:buyer,worker,evaluator,chainId,diamond},
+    decision:{verdict:"partial",worker,awardUnits:"700000",evidenceHash:digest("ruling")},judgments:[],phase:"appealing",
+    evaluateTx:digest("evaluated"),updated:"2026-11-29T18:45:00.000Z"} as unknown as Job;
+}
+const events=parseAbi(["event ProjectRefunded(uint256 indexed projectId,bytes32 indexed taskId,uint256 amount)",
+  "event Transfer(address indexed from,address indexed to,uint256 value)","event TaskAppealed(bytes32 indexed taskId,address indexed appellant)",
+  "event TaskDisputed(bytes32 indexed taskId,address indexed disputeResolver)","function refundExpired(bytes32,uint256)"]);
+function transfer(to:Address,amount:bigint) {
+  return {address:ousd,topics:encodeEventTopics({abi:events,eventName:"Transfer",args:{from:diamond,to}}),
+    data:encodeAbiParameters([{type:"uint256"}],[amount])} as unknown as TransactionReceipt["logs"][number];
+}
+describe("revision 31 settlement evidence",()=>{
+  it("proves both legs of the historical testnet partial and refuses missing, duplicated or misrouted refunds",()=>{
+    const r=fixture("split-payout");
+    expect(r.transactionHash).toBe("0xd63058f789d1865cd500d0f9db68952fd7eda8b30d754315de22974498af16a1");
+    expect(verifySettlement(job(),r).transfers).toEqual([{role:"worker",recipient:worker,units:"700000"},{role:"buyer_refund",recipient:buyer,units:"300000"}]);
+    for (const changes of [[],[transfer(worker,300000n)],[transfer(buyer,300001n)],[transfer(buyer,300000n),transfer(buyer,300000n)]]) {
+      const logs=[...r.logs];logs.splice(2,1,...changes);
+      expect(()=>verifySettlement(job(),{...r,logs})).toThrow();
+    }
+  });
+  it("matches project refunds to their token transfer and the correct pool credit, including a returned fee when a resolver changes the award",()=>{
+    const r=fixture("split-payout"),j=job();
+    j.project={...project,fundingTx:digest("funding")};j.agreement.evaluatorFeeBps=500;
+    const credit=(units:bigint,projectId=77n)=>({address:diamond,topics:encodeEventTopics({abi:events,eventName:"ProjectRefunded",args:{taskId:id,projectId}}),
+      data:encodeAbiParameters([{type:"uint256"}],[units])}) as unknown as TransactionReceipt["logs"][number];
+    const logs=[...r.logs];logs.splice(2,1,transfer(pool,250000n),credit(250000n),transfer(pool,50000n),credit(50000n));
+    const plan={verdict:"partial" as const,awards:[{worker:worker as Address,amount:700000n,rank:1}],feeToEvaluator:false};
+    expect(verifySettlement(j,{...r,logs},plan).transfers?.map(l=>l.role)).toEqual(["worker","project_refund","returned_evaluator_fee"]);
+    logs[3]=credit(250000n,78n);expect(()=>verifySettlement(j,{...r,logs},plan)).toThrow();
+  });
+  it("independently rechecks settled historical receipts and preserves their completion date",async()=>{
+    const j=job(),r=fixture("split-payout"),full=verifySettlement(j,r),before=j.updated;
+    j.phase="settled";j.settlement={...full,transfers:undefined};
+    const read=vi.fn().mockResolvedValue(full),sign=vi.fn(),persist=vi.fn();
+    const ports={settlement:read,relay:sign} as unknown as Ports;
+    await advance(j,ports,persist);await advance(j,ports,persist);
+    expect(j.settlement).toEqual(full);expect(j.completedAt).toBe(before);
+    expect(read).toHaveBeenCalledTimes(1);expect(sign).not.toHaveBeenCalled();
+  });
+});
+describe("verified public project membership",()=>{
+  const funding=fixture("project-77-funding");
+  const t={id:projectId,projectId:77,escrowTxHash:funding.transactionHash,taskVisibility:"public",submissionVisibility:"public",requester:buyer as Address,evaluator:evaluator as Address};
+  const io:NonNullable<Parameters<typeof verifyPublicProject>[2]>={receipt:async()=>funding,membership:async()=>({project:{chainId,projectId:77,owner:project.owner},createdBy:project.creator,operator:null})};
+  it("validates the live project 77 funding, creator, escrow and anonymous public membership",async()=>{
+    expect(await verifyPublicProject(t,project,io)).toMatchObject({id:"77",pool,fundingTx:funding.transactionHash});
+    for (const modified of [{...project,booked:999999n},{...project,id:"78"},{...project,pool:worker as Address},{...project,creator:worker as Address}])
+      await expect(verifyPublicProject(t,modified,io)).rejects.toThrow();
+    await expect(verifyPublicProject({...t,taskVisibility:"private"},project,io)).rejects.toThrow();
+    await expect(verifyPublicProject({...t,projectId:null},project,io)).rejects.toThrow();
+    expect(()=>verifyProjectFunding(projectId,project,{...funding,logs:funding.logs.filter(l=>l.address!==ousd)})).toThrow();
+  });
+});
+describe("native Taskmarket appeals",()=>{
+  const resolver="0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const appealTx=digest("appeal");
+  const appeal={status:"success",transactionHash:appealTx,logs:[
+    {address:diamond,topics:encodeEventTopics({abi:events,eventName:"TaskAppealed",args:{taskId:id,appellant:worker}}),data:"0x"},
+    {address:diamond,topics:encodeEventTopics({abi:events,eventName:"TaskDisputed",args:{taskId:id,disputeResolver:resolver}}),data:"0x"}]} as unknown as TransactionReceipt;
+  it("checks both task events and identifies the first second the original award can settle by expiry",()=>{
+    expect(appealRecord(id,appeal,20,30,53)).toMatchObject({resolver,appellant:worker,resolverDeadline:50,lapseEligibleAt:54,status:"open"});
+    expect(appealRecord(id,appeal,20,0,1).resolverDeadline).toBe(20+72*3600);
+    expect(()=>appealRecord(id,{...appeal,logs:appeal.logs.slice(1)},20,30,53)).toThrow();
+    expect(resolvedBy(id,{to:worker,input:"0x"},true,54,54)).toBe("settled_unclassified");
+    expect(resolvedBy(id,{to:worker,input:"0x"},false,54,54)).toBe("changed");
+  });
+  it("attributes the public pilot’s Tempo forwarder envelope to the diamond only when the forwarder was trusted",async()=>{
+    const raw=JSON.parse(readFileSync(new URL("./testdata/split-payout.json",import.meta.url),"utf8"));
+    const r=fixture("split-payout"),forwarder=vi.fn().mockResolvedValue(true);
+    const inner=await settlementCall({calls:raw.calls},r,forwarder);
+    expect(inner).toEqual({to:diamond,input:encodeFunctionData({abi:parseAbi(["function finalizeVerdict(bytes32)"]),functionName:"finalizeVerdict",args:[id]})});
+    expect(forwarder).toHaveBeenCalledWith(raw.calls[0].to);
+    expect(await settlementCall({calls:raw.calls},r,async()=>false)).toEqual({});
+  });
+  it("recovers an appeal and a lapsed dispute independently of polling interval and retains the original jury decision",async()=>{
+    const j=job(),r=fixture("split-payout");
+    const io={getTransactionReceipt:async({hash}:{hash:Hash})=>
+      hash===appealTx?appeal:hash===r.transactionHash?r:{blockNumber:1n},
+      getLogs:async({event}:{event:{name:string}})=>event.name==="TaskAppealed"?[{transactionHash:appealTx,blockNumber:10n,blockHash:digest("appealb")}]:
+        event.name==="TaskCompleted"?[{transactionHash:r.transactionHash,blockNumber:30n,blockHash:digest("settledb")}]:[],
+      readContract:async({functionName}:{functionName:string})=>functionName==="getTaskTerms"?{resolutionWindowSecs:30}:functionName==="getTask"?{expiryTime:53n}:
+        {issued:true,evidenceHash:j.decision!.evidenceHash,verdictType:2,awards:[{worker,amount:700000n,rank:1}]},
+      getTransaction:async()=>({to:diamond,input:encodeFunctionData({abi:events,functionName:"refundExpired",args:[id,0n]})}),
+      getBlock:async({blockHash}:{blockHash:Hash})=>({number:50n,timestamp:blockHash===digest("appealb")?20n:54n})};
+    await observeDispute(j,4,io as unknown as Parameters<typeof observeDispute>[2]);
+    expect(j.nativeDispute).toMatchObject({status:"lapsed",resolutionAt:54,verdict:"partial",resolutionTx:r.transactionHash});
+    expect(j.settlement?.transfers).toHaveLength(2);expect(j.decision?.awardUnits).toBe("700000");expect(j.phase).toBe("settled");
+  });
+});

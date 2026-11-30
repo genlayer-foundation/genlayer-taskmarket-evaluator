@@ -1,4 +1,5 @@
 import {eligibilityReasons} from "./eligibility-reasons.mjs";
+import {renderSettlement} from "./settlement.mjs";
 import {evidenceLabel, finalOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
 
 const form = document.querySelector("#filters");
@@ -142,11 +143,12 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
       link("Verify requester settlement", network.tx + row.settlementTx));
     detail.append(link("View evaluator timeout", network.tx + row.timeoutTx));
   }
-  if (row.settlementTx) {
+  const completeReceipt = renderSettlement(detail,row,network.tx,network.token);
+  if (row.settlementTx && !completeReceipt) {
     detail.append(element("p", money(row.amountUnits, network.token) +
       (row.settlementKind === "refund" ? " refunded to the requester" : " paid to the worker")),
       link(network.label + " settlement receipt", network.tx + row.settlementTx));
-  } else detail.append(element("p", "Agreed reward " + money(row.rewardUnits, network.token)));
+  } else if (!row.settlementTx) detail.append(element("p", "Agreed reward " + money(row.rewardUnits, network.token)));
   card.append(links, detail);
   return card;
 }

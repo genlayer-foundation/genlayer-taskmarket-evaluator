@@ -1,3 +1,4 @@
+import {renderSettlement} from "./settlement.mjs";
 import {evidenceLabel, finalOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
@@ -59,6 +60,7 @@ function render(data) {
     list.append(el("p", "The buyer rejected the delivery after the evaluator timeout. The settlement receipt shows the buyer’s refund and the worker’s rejection fee."));
   if (data.phase === "settled") list.append(link("View settlement receipt","/explorer?network=" + network + "&case=" + task));
   for (const d of list.querySelectorAll("details[data-jury-group]")) d.open = expanded.has(d.dataset.juryGroup);
+  renderSettlement(list,data,network === "tempo-mainnet" ? "https://explore.tempo.xyz/tx/" : "https://explore.testnet.tempo.xyz/tx/",network === "tempo-mainnet" ? "OUSD" : "test OUSD");
   countdown();
 }
 function countdown() {
@@ -79,7 +81,7 @@ async function refresh() {
     const data = await response.json();
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
-    stopped = ["settled","disputed","review","expired","cancelled","window_closed"].includes(data.phase) && data.milestones.every(m =>
+    stopped = ["settled","review","expired","cancelled","window_closed"].includes(data.phase) && data.milestones.every(m =>
       !m.tx || m.status === "Canceled" || (m.status === "Finalized" && (m.bradburyPhase !== 3 || (m.rounds?.length && !m.refreshPending && !m.juryStale))));
   } catch {
     connected = false;

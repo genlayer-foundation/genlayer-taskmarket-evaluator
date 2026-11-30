@@ -1,3 +1,4 @@
+import {publicSettlement,type PublicLifecycle} from "./publicSettlement.js";
 import { request } from "node:http";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import type { Journal } from "./store.js";
 
 const appealGuide = "Either party can ask a larger GenLayer jury to review a provisional ruling. Have a Bradbury wallet funded with test GEN before judging starts. The quote covers the bond and extra jury work. Allow for gas too. A failed appeal can cost you the bond. The appeal must reach the chain before its deadline. A Taskmarket appeal is separate.";
 export type CaseMilestone = LiveRuling & { history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
-export type LiveCase = { id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
+export type LiveCase = PublicLifecycle & { id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
 type IO = {
   base: string;
   publish: (record: LiveCase) => Promise<void>;
@@ -139,8 +140,10 @@ export class CaseNotices {
     if (legacy && !previous) this.journal.db.prepare("INSERT OR IGNORE INTO archived_case_backfills VALUES(?)").run(job.id);
     const archive = legacy && (job.judgments.every(j => !j.bradburyPhase) ||
       Boolean(this.journal.db.prepare("SELECT 1 FROM archived_case_backfills WHERE task=?").get(job.id)));
+    const settlement=publicSettlement(job);
+    const projectFunding=job.project && {projectId:job.project.id,tx:job.project.fundingTx};
     if (job.evidence && ["settled","disputed","review"].includes(job.phase)) {
-      if (!previous && !archive) return;
+      if (!previous && !archive && !settlement && !job.nativeDispute) return;
       const recipients = participants(job);
       const complete = previous?.milestones.every(m => {
         if (!m.tx) return true;
@@ -150,7 +153,10 @@ export class CaseNotices {
         return m.status === "Canceled" || (m.status === "Finalized" &&
           (!m.result || recipients.every(w => this.handled(job.id, "final:" + m.tx, w))));
       });
-      if (previous?.phase === job.phase && complete) return;
+      if (previous?.phase === job.phase && complete && JSON.stringify(previous.settlement) === JSON.stringify(settlement) &&
+          JSON.stringify(previous.nativeDispute) === JSON.stringify(job.nativeDispute) &&
+          JSON.stringify(previous.marketAppeal) === JSON.stringify(job.marketAppeal) &&
+          JSON.stringify(previous.projectFunding) === JSON.stringify(projectFunding)) return;
     }
     const milestones: CaseMilestone[] = job.evidence ? await Promise.all(job.judgments.map(async j => {
       const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone));
@@ -160,7 +166,7 @@ export class CaseNotices {
       milestone: m.id, webDomains: m.webDomains,
       status: job.phase === "window_closed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
     }));
-    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, milestones,
+    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,
         winningEntry:job.decision?.winningEntry, winner:job.decision?.verdict === "approve" ? job.decision.worker : undefined}}) };
     const body = JSON.stringify(record);
@@ -168,7 +174,7 @@ export class CaseNotices {
       await this.io.publish(record);
       this.journal.db.prepare("INSERT OR REPLACE INTO live_cases VALUES(?,?)").run(job.id,body);
     }
-    if (!job.evidence || archive) return;
+    if (!job.evidence || archive || (job.phase === "settled" && job.completedAt)) return;
     const link = this.io.base + "/case?network=" + settlementNetwork + "&task=" + job.id;
     const ref = "\n\nLive case: " + link;
     const tag = "Internet Court · ";

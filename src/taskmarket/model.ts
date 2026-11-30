@@ -132,6 +132,17 @@ export type Decision = {
 };
 export type ProjectBinding = {
   id: string; owner: Address; operator: Address; creator: Address; pool: Address; fundingTx: Hash;
+  controllers?: Address[];
+};
+export type TransferLeg = {
+  role: "worker" | "buyer_refund" | "project_refund" | "evaluator_fee" | "returned_evaluator_fee" | "worker_rejection_fee";
+  recipient: Address;
+  units: string;
+};
+export type NativeDispute = {
+  appellant: Address; resolver: Address; appealTx: Hash; appealedAt: number; resolverDeadline: number; lapseEligibleAt: number;
+  status: "open" | "upheld" | "changed" | "lapsed" | "settled_unclassified";
+  resolutionTx?: Hash; resolutionAt?: number; verdict?: "approve" | "partial" | "reject";
 };
 export type Settlement = {
   tx: Hash;
@@ -139,6 +150,7 @@ export type Settlement = {
   recipient: Address;
   units: string;
   kind: "payment" | "refund";
+  transfers?: TransferLeg[];
 };
 export type RequesterResolution = {
   timeoutTx: Hash;
@@ -155,6 +167,11 @@ export type Job = {
   evidence?: Evidence;
   postedDescriptionHash?: Hash;
   project?: ProjectBinding;
+  nativeDispute?: NativeDispute;
+  marketAppeal?: { evaluatedTx:Hash; deadline:number; resolver:Address };
+  disputeCursor?: string;
+  completedAt?: string;
+  receiptRetryAt?: number;
   bountyEntries?: Evidence[];
   bountyDeadline?: number;
   judgments: Judgment[];

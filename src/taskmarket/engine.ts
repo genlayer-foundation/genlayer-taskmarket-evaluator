@@ -19,6 +19,7 @@ export type Ports = {
   settlement: typeof tempo.settlement;
   recoverVerdict: typeof tempo.recoverVerdict;
   verifySent: typeof tempo.verifySent;
+  observeDispute?: typeof tempo.observeDispute;
   recheckProject?: typeof verifyPublicProject;
 };
 function assertTerms(job: Job, s: MarketState, wallet: Address) {
@@ -41,10 +42,25 @@ function assertTerms(job: Job, s: MarketState, wallet: Address) {
     throw new Review("Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms");
 }
 export async function advance(job: Job, p: Ports, persist: () => void) {
-  if (["settled", "disputed", "expired", "cancelled", "window_closed"].includes(job.phase)) return;
+  if (job.phase === "settled") {
+    if (!job.settlement || job.settlement.transfers || !job.evidence || !job.decision || job.scenario ||
+        (job.receiptRetryAt ?? 0) > Date.now()) return;
+    // Legacy rows kept only the first transfer. Read their original transaction without re-signing.
+    job.completedAt ??= job.updated;
+    try {
+      const verified = await p.settlement(job);
+      if (!verified?.transfers) throw new Error("Incomplete historical receipt");
+      job.settlement = verified;
+      delete job.receiptRetryAt;
+    } catch { job.receiptRetryAt = Date.now()+3600000; }
+    persist();
+    return;
+  }
+  if (["expired", "cancelled", "window_closed"].includes(job.phase)) return;
   const held = job.phase === "review";
   const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
-  if (held && !beforeEvaluation) return;
+  const checkHeldVerdict=!!(held && job.decision && job.evidence && job.evaluateTx);
+  if (held && !beforeEvaluation && !checkHeldVerdict) return;
   const save = () => {
     delete job.message;
     persist();
@@ -60,7 +76,11 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
       save();
       return;
     }
-    if (held) return;
+    if (held && !(checkHeldVerdict && s.verdict.issued && [4,6,9].includes(s.task.status))) return;
+    if (p.observeDispute && job.decision && s.verdict.issued && [4,6,9].includes(s.task.status)) {
+      if (!job.evaluateTx) job.evaluateTx = await p.recoverVerdict(job);
+      if (!job.evaluateTx || await p.observeDispute(job,s.task.status)) {save();return;}
+    }
     if (s.task.status === 9) {
       job.phase = "disputed";
       save();
@@ -79,6 +99,7 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
       if (s.task.status === 8) {
         job.phase = "appealing";
         const time = await p.deadlineFromTransaction(job.evaluateTx, s.config.appealWindow);
+        job.marketAppeal={evaluatedTx:job.evaluateTx,deadline:Math.floor(time/1000),resolver:address.parse(s.config.disputeResolver)};
         if (job.finalizeTx) await p.verifySent(job.finalizeTx);
         else if (s.now >= time) job.finalizeTx = await p.relay(job, "finalize-verdict");
       } else if ([4, 6].includes(s.task.status)) {
@@ -186,7 +207,7 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
     save();
   } catch (err) {
     if (held) return; // A failed status lookup leaves the original review reason intact.
-    if (err instanceof Review) job.phase = "review";
+    if (err instanceof Review && !job.nativeDispute) job.phase = "review";
     const message =
       err instanceof Error && "shortMessage" in err && typeof err.shortMessage === "string"
         ? err.shortMessage
