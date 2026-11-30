@@ -7,6 +7,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 import { Journal, publicJob } from "./store.js";
 import { address, agreementSchema, newAgreementSchema, hash, mainnet, operatorHome, settlementNetwork } from "./model.js";
+import { Assignments } from "./assignments.js";
 import { discover } from "./inbox.js";
 import { preparePilot } from "./pilot.js";
 import { advance } from "./engine.js";
@@ -15,7 +16,7 @@ import * as tempo from "./tempo.js";
 import { collectEvidence, taskDetail } from "./evidence.js";
 import { runExample, scenarios } from "./demo.js";
 import { CaseNotices, noticeIO } from "./notices.js";
-import { taskDescription } from "./description.js";
+import { descriptionForPosting } from "./postedTerms.js";
 
 const [command = "serve", ...args] = process.argv.slice(2);
 const demo = command === "demo";
@@ -61,7 +62,7 @@ async function serve(db: Journal) {
 async function main() {
   if (command === "describe" && args.length === 1) {
     const terms = newAgreementSchema.parse(JSON.parse(readFileSync(args[0], "utf8")));
-    process.stdout.write(taskDescription(terms));
+    process.stdout.write(descriptionForPosting(terms));
     return;
   }
   if (mainnet && (command === "pilot" || demo)) throw new Error("The automated demo and funded pilot commands run only on Tempo testnet");
@@ -91,6 +92,7 @@ async function main() {
   }
   let noticeTimer: ReturnType<typeof setInterval> | undefined;
   let notices: CaseNotices | undefined;
+  let assignmentPoll: Promise<void> | undefined;
   try {
     if (command === "record-closed-bounty" && args.length === 1) {
       const id = hash.parse(args[0]);
@@ -163,7 +165,7 @@ async function main() {
       notices.tick();
       noticeTimer = setInterval(notices.tick.bind(notices), 10_000);
     }
-    const offerPath = command === "work" ? process.env.TASKMARKET_ACCEPT_BRIEF : undefined;
+    const offerPath = command === "work" || command === "once" ? process.env.TASKMARKET_ACCEPT_BRIEF : undefined;
     const offer = offerPath
       ? newAgreementSchema.parse(JSON.parse(readFileSync(offerPath, "utf8")))
       : undefined;
@@ -175,8 +177,14 @@ async function main() {
     );
     if (offer && !buyers.size)
       throw new Error("Specify the requester addresses eligible for automatic enrollment");
+    const assignments = !offer && (command === "work" || command === "once") ? new Assignments(db,wallet) : undefined;
     let cursor: string | undefined;
     do {
+      if (assignments && !assignmentPoll) {
+        assignmentPoll = assignments.tick().catch(err => console.error("Assignment discovery pending",err.message))
+          .finally(() => { assignmentPoll = undefined; });
+        if (command === "once") await assignmentPoll;
+      }
       if (offer) {
         try {
           cursor = await discover(db, wallet, offer, buyers, cursor);
@@ -209,6 +217,7 @@ async function main() {
     } while (command !== "once");
   } finally {
     clearInterval(noticeTimer);
+    await assignmentPoll;
     await notices?.drain();
     db.close();
   }

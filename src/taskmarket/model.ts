@@ -149,6 +149,7 @@ export type Job = {
   agreement: Agreement;
   phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled" | "window_closed";
   evidence?: Evidence;
+  postedDescriptionHash?: Hash;
   bountyEntries?: Evidence[];
   bountyDeadline?: number;
   judgments: Judgment[];

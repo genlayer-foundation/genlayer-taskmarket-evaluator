@@ -112,6 +112,17 @@ export async function preflight() {
     finalizeFacet: facets[1],
   };
 }
+export async function finalizedHeight() {
+  return (await client.getBlock({blockTag:"finalized", includeTransactions:false})).number;
+}
+
+export async function assignedTasks(wallet: Address, fromBlock: bigint, toBlock: bigint) {
+  const logs = await client.getLogs({address:diamond,
+    event:parseAbiItem("event EvaluatorAssigned(bytes32 indexed taskId,address indexed evaluator,uint256 stakeAmount)"),
+    args:{evaluator:wallet}, fromBlock, toBlock, strict:true});
+  return logs.map(log => log.args.taskId);
+}
+
 export function minimumAppealSeconds() {
   return client.readContract({ ...at, functionName: "minAppealWindowSecs" });
 }

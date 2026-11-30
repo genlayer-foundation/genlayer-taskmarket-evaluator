@@ -32,8 +32,13 @@ export function taskDescription(agreement: Agreement): string {
   ].filter(Boolean).join("\n\n");
 }
 
+// Preserve uncommon whitespace or literal formatting markers that a display-only description cannot encode.
+export function losslessDescription(agreement: Agreement): string {
+  return taskDescription(agreement) + "\n\nComplete Internet Court agreement\n" + JSON.stringify(agreement);
+}
+
 export function matchesTaskDescription(description: string, agreement: Agreement): boolean {
-  if (description === taskDescription(agreement)) return true;
+  if (description === taskDescription(agreement) || description === losslessDescription(agreement)) return true;
   // Existing funded tasks published the complete agreement as JSON.
   try {
     const published = agreementSchema.safeParse(JSON.parse(description));

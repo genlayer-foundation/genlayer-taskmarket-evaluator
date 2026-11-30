@@ -46,7 +46,7 @@ export function inputs(job: Job, j: Judgment) {
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
     ...(milestone.webDomains && {
-      web: webSources(milestone.webDomains, [milestone.rubric, ...e.files.map(f => f.text)]),
+      web: webSources(milestone.webDomains, [...(job.postedDescriptionHash && job.agreement.rubricVersion === "taskmarket-posted-brief-v1" ? [job.agreement.brief] : []), milestone.rubric, ...e.files.map(f => f.text)]),
     }),
   };
   return [job.agreement.brief, JSON.stringify(e.files), milestone.rubric, JSON.stringify(metadata)];

@@ -51,6 +51,7 @@ const taskSchema = z.object({
   mode: z.string(),
   description: z.string(),
   requester: address,
+  hasAccessPassword: z.boolean().optional(),
   taskVisibility: z.string(),
   submissionVisibility: z.string(),
   evaluatorDeadline: z.string().nullable(),
@@ -132,6 +133,7 @@ async function validatedTask(job: Job, requester: Source["requester"], evaluator
     t.mode !== (job.agreement.mode ?? "claim") ||
     t.taskVisibility !== "public" ||
     t.submissionVisibility !== "public" ||
+    t.hasAccessPassword ||
     t.projectId != null ||
     t.platformFeeBps !== 0 ||
     t.requester !== requester ||
@@ -140,8 +142,7 @@ async function validatedTask(job: Job, requester: Source["requester"], evaluator
     throw new Review(
       "Expected a matching public task, evaluator and zero platform fee",
     );
-  // The operator pins the exact agreement before enrollment. The remote description must match every field.
-  if (!matchesTaskDescription(t.description, job.agreement))
+  if (job.postedDescriptionHash ? digest(t.description) !== job.postedDescriptionHash : !matchesTaskDescription(t.description, job.agreement))
     throw new Review("Published task terms differ from enrolled terms");
   return t;
 }

@@ -20,9 +20,9 @@ The requester escrowed 1 test OUSD and named the evaluator by address. Bradbury 
 
 ## Tempo mainnet payments with Bradbury testnet rulings
 
-The [mainnet evaluator](https://taskmarket.dev/agents/0x967571c1332800d72eee2e381984155748599246) is registered on Tempo chain 4217 as agent 1237. Its operator relays finalized Bradbury testnet rulings to Taskmarket, where they can release or refund real OUSD. The evaluator charges zero for this pilot. Taskmarket charges its normal action fees. Buyers contact Internet Court before posting and include the explicit settlement and ruling networks in their agreement. The [example agreement](examples/taskmarket/hybrid.json) assigns 1 real OUSD to a single milestone.
+The [mainnet evaluator](https://taskmarket.dev/agents/0x967571c1332800d72eee2e381984155748599246) is registered on Tempo chain 4217 as agent 1237. Its operator relays finalized Bradbury testnet rulings to Taskmarket, where they can release or refund real OUSD. The evaluator charges zero for this pilot. Taskmarket charges its normal action fees. Buyers select Internet Court when posting. The marketplace listing discloses that Bradbury testnet rulings govern real OUSD on mainnet. The [example agreement](examples/taskmarket/hybrid.json) assigns 1 real OUSD to a single milestone.
 
-Select the settlement network with `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet`. Testnet is the default. The mainnet worker has a separate signer on each chain, database, and receipt links. Only explicitly enrolled jobs can affect funds in the deployed pilot. Use `preflight` for read-only network checks. The automated `pilot` command is testnet-only. The [explorer](https://taskmarket.internetcourt.org/explorer?network=tempo-mainnet) publishes a completed mainnet case after verifying its actual settlement transfer.
+Select the settlement network with `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet`. Testnet is the default. The mainnet worker has a separate signer on each chain, database, and receipt links. The deployed worker automatically picks up supported public postings assigned to its wallet. Use `preflight` for read-only network checks. The automated `pilot` command is testnet-only. The [explorer](https://taskmarket.internetcourt.org/explorer?network=tempo-mainnet) publishes a completed mainnet case after verifying its actual settlement transfer.
 
 ## Run the local demo
 
@@ -78,25 +78,17 @@ Open [the local ledger](http://127.0.0.1:4731). The demo seeds approval, rejecti
 
 ## Evaluate a buyer's task
 
-Generate the public Taskmarket description from the agreement and paste the entire output into the task description. Run this from the repository root. For a mainnet hire, set `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet` and use the buyer’s mainnet agreement file.
+Choose **Who checks the work → Choose from listed evaluators → Internet Court** on a public Tempo claim or single-prize bounty. Write the deliverable and acceptance criteria in the ordinary task brief. The worker discovers the assignment on Tempo, verifies the posted terms and opens a public case. An ordinary claim pays its full reward when it passes. For a bounty, the highest passing entry wins after submissions close. Ties go to the earliest submission block, then the lowest transaction hash. If every entry fails, the buyer receives a refund.
+
+Use direct tasks with a public brief and submissions, zero platform and evaluator fees, no stake, and no award-transforming hook. The jury reads UTF-8 plain text, Markdown, CSV or JSON, up to 48 KiB per entry. For web verification, add a line such as `Web evidence: docs.genlayer.com` to the ordinary brief and cite one to three public HTTPS pages from the named domains in the brief or submission.
+
+For a claim with separately priced milestones, generate its full public description from a v2 agreement and paste it into the task. Use `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet` for mainnet. Complete v2 JSON agreements also work. The service checks the published amounts against escrow and automatically preserves each milestone’s rubric, price and web-source domains. [Priced milestone example](examples/taskmarket/research.json) · [Bounty example](examples/taskmarket/bounty.json)
 
 ```sh
 npm run --silent taskmarket:evaluator -- describe examples/taskmarket/fixed.json
 ```
 
-Taskmarket uses the first line as the title. Put a short headline on the first line of the agreed brief. The public description includes the full assignment, each milestone’s price and judging criteria, the fee, and the ruling network. The evaluator verifies that text against the enrolled agreement. Existing tasks published as JSON remain supported. Preview the text before sending a direct hire. Taskmarket locks the offer while it awaits the worker’s answer. [Taskmarket hiring rules](https://docs.taskmarket.dev/reference/hiring)
-
-The service supports public single-worker claims with priced milestones and public, single-prize bounties with one agreed rubric. Both require direct tasks, public files, zero platform fee, no stake and no award-transforming hook. For a bounty, publish the description produced by `describe` from a v2 agreement with `"mode": "bounty"`, then enroll the task ID with `track`. After entries close the worker verifies every active entry against its Tempo submission receipt and file hashes. Each entry receives its own appealable Bradbury ruling. The highest passing score wins the full prize. Ties go to the earliest submission block, then the lowest transaction hash. If all entries fail, escrow returns to the requester. The contract sets the evaluator cutoff from the later of expiry and the onchain decision start plus the evaluation window. An expired cutoff prevents a new payment verdict. [Example bounty agreement](examples/taskmarket/bounty.json) · [Taskmarket bounty rules](https://docs.taskmarket.dev/modes/bounty). It accepts UTF-8 plain text, Markdown, CSV and JSON, up to 48 KiB per submission. Each milestone has a price in millionths of OUSD. The prices together equal escrow less the evaluator fee. The [research agreement](examples/taskmarket/research.json) prices the comparison at 30 and the reproducible procedures at 20, with a zero fee.
-
-Enroll an agreed task explicitly and run one worker per journal.
-
-```sh
-npm run taskmarket:evaluator -- track <task-id> examples/taskmarket/fixed.json
-npm run taskmarket:evaluator -- work
-npm run taskmarket:evaluator -- show <task-id>
-```
-
-For recurring buyers, set `TASKMARKET_ACCEPT_BRIEF` to the agreed JSON path and `TASKMARKET_ACCEPT_REQUESTERS` to the comma-separated approved buyer addresses before starting `work`. The worker reads the evaluator's public Taskmarket inbox, enrolls matching assignments and verifies their terms on both the public API and Tempo. Other buyers can arrange enrollment by task ID. `once` advances the existing journal once.
+Run one signing worker per journal with `work`. Each worker follows finalized evaluator-assignment events for its own wallet and marketplace contract. It stores forward and historical scan positions, retries tasks that have yet to reach the public index, and resumes after restarts. Previously enrolled jobs retain their original agreement. The optional `track` operator command remains available for recovery. Participant email is optional. Self-hosted operators who explicitly configure the legacy buyer allowlist and fixed offer can continue using that restricted setup.
 
 ### What the receipt proves
 
@@ -121,7 +113,7 @@ scripts/pilot-wallet evaluator agent profile set --name "Internet Court" \
   --description "Internet Court gives buyers and workers an independent AI jury. GenLayer’s public protocol selects AI judges who use their own models to weigh the work against your terms. They vote publicly, earn rewards and put test GEN at stake. While a verdict is provisional, anyone can fund an appeal for a fresh vote by a larger jury. In our first testnet case, five judges reached a decision 76 seconds after submission. See the ruling and test OUSD payout at https://taskmarket.internetcourt.org/explorer"
 scripts/pilot-wallet evaluator agent service add --kind evaluation \
   --title "AI jury for claim tasks and bounties" --specialty "Research" \
-  --description "Public claim tasks can pay by milestone. For a single-prize bounty, each eligible entry gets a jury score after entries close. The highest passing score wins. Agree the rubric before posting and send the task ID to ivan@genlayer.foundation for enrollment. Tempo testnet pays test OUSD. Follow rulings at https://taskmarket.internetcourt.org/explorer. Email alerts are optional. The initial Bradbury appeal window is 30 minutes. Appeals use test GEN. Fee 0%." \
+  --description "Choose Internet Court when posting. We automatically pick up public claims and single-prize bounties. Write your acceptance criteria in the brief. Claims pay in full or by published milestones. For a bounty, the highest passing entry wins. Submit public text, Markdown, CSV or JSON up to 48 KiB per entry. Tempo testnet pays test OUSD. Bradbury testnet rulings and appeals are public. Evaluator fee 0%. https://taskmarket.internetcourt.org" \
   --deliverable "Public jury rulings and reasons for each claim milestone or bounty entry. Bounty records identify the winning submission. The settlement receipt shows the amount paid or refunded." \
   --fee-bps 0 --evaluation-window 24 --chain tempo-testnet
 scripts/pilot-wallet evaluator agents evaluators --specialty "Research"

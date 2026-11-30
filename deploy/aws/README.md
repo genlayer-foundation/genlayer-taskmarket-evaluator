@@ -1,6 +1,6 @@
 # Operate Internet Court on Foundation AWS
 
-The Tempo testnet worker runs on one private ARM64 EC2 instance in the Foundation Apps account, in `us-east-1`. Systems Manager provides administrative access. The read-only ledger listens on the host’s loopback interface at port 4732. The worker checks enrolled tasks every ten seconds. The public Taskmarket listing links buyers to [Internet Court](https://internetcourt.org/) to arrange enrollment.
+The Tempo testnet worker runs on one private ARM64 EC2 instance in the Foundation Apps account, in `us-east-1`. Systems Manager provides administrative access. The read-only ledger listens on the host’s loopback interface at port 4732. The worker checks enrolled tasks every ten seconds. The worker automatically discovers public assignments to the evaluator address on Tempo.
 
 ## Inspect the installation
 
@@ -25,16 +25,11 @@ aws ssm start-session --target "$instance" --document-name AWS-StartPortForwardi
   --parameters '{"portNumber":["4732"],"localPortNumber":["14732"]}'
 ```
 
-## Enroll a buyer
+## Automatic enrollment
 
-Agree the public text and the milestone prices with the buyer before they post. Have them select **Internet Court** in Taskmarket. For the shipped fixed-price agreement, run these commands on the host after receiving the task ID.
+Buyers select Internet Court on the Taskmarket posting. The worker scans finalized assignment events at the active head and backfills older blocks. The network-bound journal keeps its cursors in `assignment_scans` and pending lookups with their retry reason in `assignment_queue`. An outage leaves the last successfully scanned range intact. Public plain-text briefs use the posted requirements. Formatted or JSON v2 agreements retain their exact milestone prices and judging rules.
 
-```sh
-sudo docker exec taskmarket-worker node dist/src/taskmarket/main.js track <task-id> examples/taskmarket/fixed.json
-sudo docker exec taskmarket-worker node dist/src/taskmarket/main.js show <task-id>
-```
-
-For other agreed terms, copy the approved public JSON into the worker container and pass its path to `track`. Enrollment stores the agreement in the persistent journal. Keep one signing worker active for this identity. The default deployment takes explicitly enrolled tasks.
+Use `node dist/src/taskmarket/main.js show <task-id>` in the relevant worker to inspect a case. The `track` command remains available for recovery. Keep one signing worker per journal.
 
 A legacy v1 jury can withhold the payment decision. After a Taskmarket evaluator timeout, the requester may reject a delivered claim under its frozen terms. To publish that separate buyer decision, run `node dist/src/taskmarket/main.js record-requester-rejection TASK_ID TIMEOUT_TX REJECTION_TX` inside the matching worker. This reads both public receipts and records the refund and worker rejection fee only if the task events and token transfers agree. It sends no transaction.
 
@@ -44,7 +39,7 @@ The same private host runs `taskmarket-worker-mainnet` and `taskmarket-ledger-ma
 
 Set `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet` when running the installer for this pair. Its secret is `taskmarket-evaluator-testnet/mainnet-evaluator`. On a replacement host, restore only the matching mainnet journal and reconcile in-flight jobs. The initial empty backup is written once using a conditional S3 put. The installer requires a valid backup whenever the state directory is empty.
 
-The mainnet evaluator wallet is `0x967571C1332800D72eEE2E381984155748599246` on Tempo. The dedicated Bradbury signer is `0xBcbD6e1A10b89a24459786Fa12D7d3e4Db852c22`. Confirm the mainnet identity, available OUSD and Bradbury deposit before accepting a job. Confirm the buyer understands the public testnet ruling controls real OUSD via the operator relay. Generate the public description from the agreed file with `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet npm run --silent taskmarket:evaluator -- describe examples/taskmarket/hybrid.json`. Use the full output when posting and enroll the same agreement on the mainnet worker.
+The mainnet evaluator wallet is `0x967571C1332800D72eEE2E381984155748599246` on Tempo. The dedicated Bradbury signer is `0xBcbD6e1A10b89a24459786Fa12D7d3e4Db852c22`. Confirm the mainnet identity, available OUSD and Bradbury deposit before accepting a job. Confirm the buyer understands the public testnet ruling controls real OUSD via the operator relay. Generate the public description from the agreed file with `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet npm run --silent taskmarket:evaluator -- describe examples/taskmarket/hybrid.json`. When using priced milestones, publish the full generated description. The mainnet worker discovers it automatically.
 
 ```sh
 sudo docker exec taskmarket-worker-mainnet node dist/src/taskmarket/main.js track <mainnet-task-id> examples/taskmarket/hybrid.json

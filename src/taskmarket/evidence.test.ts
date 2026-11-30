@@ -97,6 +97,14 @@ describe("public evidence", () => {
       await expect(collect()).rejects.toThrow("terms differ");
     }
   });
+  it("pins the buyer’s ordinary brief through delivery", async () => {
+    const description = "Return a public report using the posted criteria.";
+    const {source} = publicData("none",description);
+    const job = {id,agreement,postedDescriptionHash:digest(description)} as Job;
+    expect((await collectEvidence(job,source,async()=>123n)).description).toBe(description);
+    publicData("none",description+" Changed after assignment.");
+    await expect(collectEvidence(job,source,async()=>123n)).rejects.toThrow("terms differ");
+  });
   it("pins published terms, canonical manifest, file bytes and the verified submission", async () => {
     const { source, submitTx, contents } = publicData("none");
     const verify = vi.fn(async () => 123n);
