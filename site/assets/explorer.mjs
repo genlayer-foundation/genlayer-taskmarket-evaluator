@@ -1,6 +1,6 @@
 import {eligibilityReasons} from "./eligibility-reasons.mjs";
 import {renderSettlement} from "./settlement.mjs";
-import {evidenceLabel, finalOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {evidenceLabel, caseOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
 
 const form = document.querySelector("#filters");
 const statusLine = document.querySelector("#status");
@@ -188,7 +188,8 @@ function render() {
     }
     const snapshot = row.active && live.get(caseKey(row));
     const ms = milestones(row, snapshot || undefined);
-    const final = row.mode === "bounty" ? row.verdict || snapshot?.bounty?.verdict : row.verdict && row.verdict !== "finalized" ? row.verdict : finalOutcome(ms);
+    const final = caseOutcome({milestones:ms, evaluatorVerdict:snapshot?.evaluatorVerdict,
+      bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, row.verdict);
     const stage = final || juryStage(snapshot?.phase || row.phase, ms);
     const inProgress = row.active && !final;
     if (!decision || decision === stage || (decision === "in_progress" && inProgress))

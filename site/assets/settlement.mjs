@@ -14,22 +14,27 @@ export function renderSettlement(root, data, txBase, token) {
     receiptLink(section,"Verify project funding",txBase+project.tx);
     root.append(section);
   }
+  const d=data.nativeDispute;
+  const closed=data.phase==="settled" || !!data.settlement || !!data.settlementTx || (d && d.status!=="open");
   const window=data.marketAppeal;
   if (window && tx.test(window.evaluatedTx)) {
     const section=el("section","");
     section.append(el("h3","Taskmarket evaluator verdict"));
     receiptLink(section,"View the evaluator transaction",txBase+window.evaluatedTx);
-    if (/^0x0{40}$/.test(window.resolver)) section.append(el("p","This task has no designated Taskmarket dispute resolver. Its evaluator verdict can settle from "+time(window.deadline)+"."));
-    else section.append(el("p","Eligible workers may appeal on Taskmarket before "+time(window.deadline)+". Designated resolver · "+window.resolver));
+    if (/^0x0{40}$/.test(window.resolver)) section.append(el("p","This task has no designated Taskmarket dispute resolver. Earliest settlement time · "+time(window.deadline)+"."));
+    else if (!closed && !d && Date.now()<window.deadline*1000)
+      section.append(el("p","Eligible workers may appeal on Taskmarket before "+time(window.deadline)+". Designated resolver · "+window.resolver));
+    else section.append(el("p","Taskmarket appeal deadline · "+time(window.deadline)+". Designated resolver · "+window.resolver));
     root.append(section);
   }
-  const d=data.nativeDispute;
   if (d && Object.hasOwn(stages,d.status) && tx.test(d.appealTx)) {
     const section=el("section","");
     section.append(el("h3","Taskmarket dispute"),el("p",stages[d.status]),el("p","Appealed by "+d.appellant+" · "+time(d.appealedAt)),
       el("p","Designated resolver · "+d.resolver));
     receiptLink(section,"View appeal transaction",txBase+d.appealTx);
-    section.append(el("p","Resolver window ends "+time(d.resolverDeadline)+". The original verdict can settle through expiry from "+time(d.lapseEligibleAt)+"."));
+    section.append(el("p","Resolver deadline · "+time(d.resolverDeadline)+"."));
+    if (d.status==="open") section.append(el("p","The original verdict can settle through expiry from "+time(d.lapseEligibleAt)+"."));
+    else if (d.status==="lapsed") section.append(el("p","Earliest settlement through expiry · "+time(d.lapseEligibleAt)+"."));
     if (tx.test(d.resolutionTx)) {
       section.append(el("p","Final Taskmarket verdict · "+d.verdict+" · "+time(d.resolutionAt)));
       receiptLink(section,"View dispute settlement",txBase+d.resolutionTx);

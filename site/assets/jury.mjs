@@ -55,3 +55,11 @@ export function finalOutcome(milestones) {
   if (verdicts.has("needs_review")) return "needs_review";
   return verdicts.size === 1 ? milestones[0].result.verdict : "finalized";
 }
+
+export function caseOutcome(record, feedVerdict) {
+  // A resolver's verdict governs the eventual transfers. The headline follows the original jury decision.
+  if (["approve", "partial", "reject"].includes(record.evaluatorVerdict)) return record.evaluatorVerdict;
+  if (["approve", "partial", "reject", "needs_review", "error"].includes(feedVerdict)) return feedVerdict;
+  if (record.bounty) return record.bounty.verdict || feedVerdict || null;
+  return finalOutcome(record.milestones);
+}

@@ -38,6 +38,15 @@ describe("participant appeal notices", () => {
       expect(io.publish.mock.calls[0][0].milestones[0]).toMatchObject({
         bradburyPhase:2, evmTx:job.judgments[0].evmTx, status:"Finalized", result:{verdict:"approve"}
       });
+      const first = io.publish.mock.calls[0][0];
+      expect(first.evaluatorVerdict).toBe(job.decision!.verdict);
+      // A cached historical case at the same phase is republished once with its recorded verdict.
+      const {evaluatorVerdict, ...oldCase} = first;
+      db.db.prepare("UPDATE live_cases SET body=? WHERE task=?").run(JSON.stringify(oldCase),job.id);
+      await notices.update(job);
+      await notices.update(job);
+      expect(io.publish).toHaveBeenCalledTimes(2);
+      expect(io.publish.mock.calls[1][0].evaluatorVerdict).toBe(evaluatorVerdict);
       expect(io.observe).not.toHaveBeenCalled();
       expect(io.send).not.toHaveBeenCalled();
     } finally { db.close(); rmSync(folder,{recursive:true,force:true}); }

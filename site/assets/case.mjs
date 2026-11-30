@@ -1,5 +1,5 @@
 import {renderSettlement} from "./settlement.mjs";
-import {evidenceLabel, finalOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {evidenceLabel, caseOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
 const query = new URLSearchParams(location.search);
@@ -12,7 +12,7 @@ function link(label, url) { const a = el("a", label); a.href = url; a.className 
 let last = "", stopped = false, connected = false;
 let current = [];
 function render(data) {
-  const outcome = data.bounty ? data.bounty.verdict : finalOutcome(data.milestones);
+  const outcome = caseOutcome(data);
   statusLine.textContent = outcome ? "Final jury decision · " + juryLabels[outcome] : juryLabels[juryStage(data.phase, data.milestones)];
   const content = JSON.stringify(data);
   current = data.milestones;

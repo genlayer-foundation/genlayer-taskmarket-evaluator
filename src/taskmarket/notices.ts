@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Address, Hash } from "viem";
-import { api, address, settlementNetwork, type Job, type Judgment } from "./model.js";
+import { api, address, settlementNetwork, type Decision, type Job, type Judgment } from "./model.js";
 import { observeRuling, provisionalReasons, publicRulingId, type LiveRuling } from "./bradbury.js";
 import { decisionHistory, type DecisionSnapshot } from "./juryRounds.js";
 import { cli } from "./tempo.js";
@@ -11,7 +11,7 @@ import type { Journal } from "./store.js";
 
 const appealGuide = "Either party can ask a larger GenLayer jury to review a provisional ruling. Have a Bradbury wallet funded with test GEN before judging starts. The quote covers the bond and extra jury work. Allow for gas too. A failed appeal can cost you the bond. The appeal must reach the chain before its deadline. A Taskmarket appeal is separate.";
 export type CaseMilestone = LiveRuling & { history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
-export type LiveCase = PublicLifecycle & { id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
+export type LiveCase = PublicLifecycle & { evaluatorVerdict?: Decision["verdict"]; id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
 type IO = {
   base: string;
   publish: (record: LiveCase) => Promise<void>;
@@ -153,7 +153,7 @@ export class CaseNotices {
         return m.status === "Canceled" || (m.status === "Finalized" &&
           (!m.result || recipients.every(w => this.handled(job.id, "final:" + m.tx, w))));
       });
-      if (previous?.phase === job.phase && complete && JSON.stringify(previous.settlement) === JSON.stringify(settlement) &&
+      if (previous?.phase === job.phase && previous.evaluatorVerdict === job.decision?.verdict && complete && JSON.stringify(previous.settlement) === JSON.stringify(settlement) &&
           JSON.stringify(previous.nativeDispute) === JSON.stringify(job.nativeDispute) &&
           JSON.stringify(previous.marketAppeal) === JSON.stringify(job.marketAppeal) &&
           JSON.stringify(previous.projectFunding) === JSON.stringify(projectFunding)) return;
@@ -166,7 +166,7 @@ export class CaseNotices {
       milestone: m.id, webDomains: m.webDomains,
       status: job.phase === "window_closed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
     }));
-    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
+    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,
         winningEntry:job.decision?.winningEntry, winner:job.decision?.verdict === "approve" ? job.decision.worker : undefined}}) };
     const body = JSON.stringify(record);

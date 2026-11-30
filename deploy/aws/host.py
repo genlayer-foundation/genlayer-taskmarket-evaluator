@@ -72,6 +72,8 @@ def valid_lifecycle(row):
     def hex_value(value, length):
         return isinstance(value, str) and bool(re.fullmatch(r"0x[0-9a-f]{%d}" % length, value))
 
+    if "evaluatorVerdict" in row and row["evaluatorVerdict"] not in ("approve", "partial", "reject"):
+        return False
     if "projectFunding" in row:
         p = row["projectFunding"]
         if (not isinstance(p, dict) or set(p) != {"projectId", "tx"} or not isinstance(p["projectId"], str)
@@ -121,7 +123,7 @@ def serve_cases(bucket, network, socket_path):
                 if not 0 < size <= 512_000:
                     return self.send_error(413)
                 record = json.loads(self.rfile.read(size))
-                if (set(record) - {"id", "network", "phase", "milestones", "bounty", "nativeDispute", "marketAppeal", "settlement", "projectFunding"} or
+                if (set(record) - {"id", "network", "phase", "milestones", "bounty", "nativeDispute", "marketAppeal", "settlement", "projectFunding", "evaluatorVerdict"} or
                         not valid_lifecycle(record) or
                         not {"id", "network", "phase", "milestones"} <= set(record) or
                         record["network"] != network or record["id"] != self.path[1:]):
