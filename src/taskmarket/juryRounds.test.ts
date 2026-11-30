@@ -12,13 +12,19 @@ describe("public Bradbury jury records", () => {
     expect(()=>publicRound({...first,validatorVotes:[]},0)).toThrow();
   });
   it("reads initial and appeal rounds at one block and never publishes hashes or private payloads", async () => {
-    const readContract = vi.fn(async (args: {functionName:string;args:(string|bigint)[]}) =>
-      args.functionName === "getRoundNumber" ? 1n : {...first,round:args.args[1],privateLog:"private",
-        votesRevealed:1n,validatorVotes:[args.args[1]===0n ? 1 : 4]});
+    const readContract = vi.fn(async (_args: {functionName:string;blockNumber:bigint}) => [
+      {id:tx,privateLog:"private"}, [{...first,votesRevealed:1n,validatorVotes:[1]},
+        {...first,round:1n,votesRevealed:1n,validatorVotes:[4]}]]);
     const rounds = await juryRounds({readContract} as unknown as PublicClient,tx,91n);
     expect(rounds.map(r=>[r.index,r.jurors[0].vote])).toEqual([[0,1],[1,4]]);
     expect(JSON.stringify(rounds)).not.toContain("private");
-    expect(readContract.mock.calls.every(([arg])=>(arg as {blockNumber?:bigint}).blockNumber===91n)).toBe(true);
+    expect(readContract).toHaveBeenCalledTimes(1);
+    expect(readContract.mock.calls[0][0]).toMatchObject({blockNumber:91n,functionName:"getTransactionAllData"});
+  });
+  it("does not amplify a transport quota error into extra RPC calls",async () => {
+    const readContract=vi.fn().mockRejectedValue(new Error("Rate Limit Exceeded"));
+    await expect(juryRounds({readContract} as unknown as PublicClient,tx,91n)).rejects.toThrow("Rate Limit");
+    expect(readContract).toHaveBeenCalledTimes(1);
   });
   it("binds both charge components to the same decision and expiry",async () => {
     const client = {readContract:vi.fn(async()=>[2n,1610n,2000000000000016638n,80n])} as unknown as PublicClient;
@@ -29,6 +35,7 @@ describe("public Bradbury jury records", () => {
   it("retains all seats when the RPC requires the paged roster",async () => {
     const readContract = vi.fn(async ({functionName,args}: {functionName:string;args:Array<string|bigint>}) => {
       switch (functionName) {
+        case "getTransactionAllData": throw Error("RPC response too large");
         case "getRoundNumber": return 0n;
         case "getRoundData": throw Error("RPC response too large");
         case "getRoundValidatorsPage": return [Array(args[2]===0n ? 64 : 1).fill(address),65n];

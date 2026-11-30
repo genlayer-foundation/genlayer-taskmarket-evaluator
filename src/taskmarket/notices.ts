@@ -63,6 +63,8 @@ export function noticeIO(): IO {
 
 export class CaseNotices {
   private working = new Map<string, Promise<void>>();
+  private nextBackfill = 0;
+  private backfill?: Promise<void>;
   private sending = new Map<string, Promise<void>>();
   private retryAfter = new Map<string, number>();
   private reasons = new Map<string, NonNullable<LiveRuling["result"]>>();
@@ -110,7 +112,7 @@ export class CaseNotices {
         previous.rounds?.length && !previous.juryStale && !previous.refreshPending) return { ...previous, ...identity };
     const observation = await this.io.observe(tx).catch(() => undefined);
     if (!observation) {
-      if (previous?.tx === tx) return {...previous, ...identity, quote:undefined, refreshPending:true};
+      if (previous?.tx === tx) return {...previous, ...identity, ...(previous.quote && {quoteStale:true}), refreshPending:true};
       return { ...identity, status: "Checking Bradbury" };
     }
     const result = observation.decision && (this.reasons.get(tx + ":" + observation.decision) ??
@@ -121,13 +123,14 @@ export class CaseNotices {
     const prior = previous?.tx === tx ? previous : undefined;
     const history = decisionHistory(prior?.history ?? (prior ? decisionHistory([],prior) : []), state);
     return {...state, ...(history.length && {history}),
+      ...(observation.quoteStale && prior?.quote && prior.decision === state.decision && prior.deadline === state.deadline && {quote:prior.quote}),
       ...(observation.rounds === undefined && prior?.rounds && {rounds:prior.rounds, juryStale:true as const})};
   }
   private async loadReasons(job: Job, j: Judgment, m: CaseMilestone) {
     if (m.refreshPending || !m.tx || !m.decision || m.status !== "Accepted" || m.result) return;
     const result = await this.io.reasons(job,j,m.tx);
     if (!result) return;
-    const latest = await this.io.observe(m.tx);
+    const latest = await this.io.observe(m.tx,true);
     if (latest.decision === m.decision && latest.status === m.status) this.reasons.set(m.tx + ":" + m.decision, result);
   }
   async update(job: Job) {
@@ -196,10 +199,26 @@ export class CaseNotices {
     await Promise.all(milestones.map((m,i) => this.loadReasons(job,job.judgments[i],m).catch(() => {})));
   }
   tick() {
+    const backfills: Job[] = [];
+    const missingJury = this.journal.db.prepare(`SELECT 1 FROM live_cases, json_each(body,'$.milestones') m
+      WHERE task=? AND json_extract(body,'$.phase')='settled' AND json_extract(m.value,'$.bradburyPhase')=3
+      AND (coalesce(json_array_length(m.value,'$.rounds'),0)=0 OR json_extract(m.value,'$.juryStale')=1
+           OR json_extract(m.value,'$.refreshPending')=1) LIMIT 1`);
+    const start = (job:Job) => {
+      const update = this.update(job).catch(() => console.error("Live case update pending",job.id)).finally(() => this.working.delete(job.id));
+      this.working.set(job.id,update);
+      return update;
+    };
     for (const job of this.journal.list()) {
       if (this.working.has(job.id)) continue;
-      const update = this.update(job).catch(() => console.error("Live case update pending",job.id)).finally(() => this.working.delete(job.id));
-      this.working.set(job.id, update);
+      if (job.phase === "settled" && missingJury.get(job.id)) backfills.push(job);
+      else start(job);
+    }
+    // New decisions, appeal quotes and first publications run immediately.
+    // Give one already-settled case per worker tick a turn for historical reads.
+    if (backfills.length && !this.backfill) {
+      const job = backfills[this.nextBackfill++ % backfills.length];
+      this.backfill = start(job).finally(() => {this.backfill=undefined;});
     }
   }
   async drain() {

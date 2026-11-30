@@ -40,7 +40,7 @@ function render(data) {
       card.append(el("code",m.tx));
     }
     appendChallenge(card, m, network, () => connected && current.some(item => item.tx === m.tx &&
-      !item.refreshPending && item.decision === m.decision && item.status === m.status && item.deadline === m.deadline &&
+      !item.refreshPending && !item.quoteStale && item.decision === m.decision && item.status === m.status && item.deadline === m.deadline &&
       item.quote?.bond === m.quote?.bond && item.quote?.funding === m.quote?.funding));
     if (m.decision && Number.isSafeInteger(m.deadline) && validId(m.tx)) {
       const epoch = m.deadline * 1000;

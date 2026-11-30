@@ -66,6 +66,7 @@ describe("Phase 3 appeal", () => {
     const {m,request}=fixture();
     await expect(challenge({request},{...m,deadline:1},"tempo-testnet",()=>true)).rejects.toThrow();
     await expect(challenge({request},m,"tempo-testnet",()=>false)).rejects.toThrow();
+    await expect(challenge({request},{...m,quoteStale:true},"tempo-testnet",()=>true)).rejects.toThrow();
     await expect(challenge({request},m,"tempo-mainnet",()=>true)).rejects.toThrow();
     expect(request.mock.calls.some(([arg])=>arg.method==="eth_sendTransaction")).toBe(false);
   });

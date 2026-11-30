@@ -35,7 +35,7 @@ export function appealCalldata(tx, decision) {
 }
 
 function eligible(m) {
-  return m.bradburyPhase === 3 && !m.refreshPending && m.quote && hash.test(m.tx) &&
+  return m.bradburyPhase === 3 && !m.refreshPending && !m.quoteStale && m.quote && hash.test(m.tx) &&
     ["Accepted","Undetermined","Validators timeout","Leader timeout"].includes(m.status) &&
     decimal.test(m.decision) && Number.isSafeInteger(m.deadline) &&
     decimal.test(m.quote.bond) && decimal.test(m.quote.funding);
@@ -94,6 +94,13 @@ export async function challenge(provider, m, network, stillCurrent) {
 
 // An in-flight request belongs to the decision, even if a live refresh redraws the card.
 export function appendChallenge(card, m, network, stillCurrent) {
+  if (m.quoteStale && m.decision && m.deadline*1000 > Date.now()) {
+    const message = document.createElement("p");
+    message.textContent = m.quote ? "Last observed appeal charge: " + testGen(BigInt(m.quote.bond)+BigInt(m.quote.funding)) +
+      " plus gas. Waiting for a fresh Bradbury quote before enabling the wallet." :
+      "Waiting for a verified Bradbury appeal quote. The recorded deadline still applies.";
+    card.append(message);
+  }
   if (!eligible(m)) return;
   const section = document.createElement("section");
   section.className = "appeal-action";

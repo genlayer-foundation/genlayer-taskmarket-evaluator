@@ -8,6 +8,25 @@ import type { Job } from "./model.js";
 import type { LiveRuling } from "./bradbury.js";
 
 describe("participant appeal notices", () => {
+  it("polls active decisions on every tick while rotating outstanding archive backfills", async () => {
+    const root=mkdtempSync(join(tmpdir(),"court-scheduler-")), db=new Journal(join(root,"state"));
+    try {
+      const pilot:Job=JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      const cases=new CaseNotices(db,{base:"https://court.example",now:Date.now,id:vi.fn(),observe:vi.fn(),reasons:vi.fn(),send:vi.fn(),publish:vi.fn()});
+      for (let i=1;i<=3;i++) {
+        const id=("0x"+String(i).repeat(64)) as Job["id"];
+        db.db.prepare("INSERT INTO jobs VALUES(?,?)").run(id,JSON.stringify({...pilot,id,phase:i===3?"evaluating":"settled"}));
+        if(i<3) db.db.prepare("INSERT INTO live_cases VALUES(?,?)").run(id,JSON.stringify({phase:"settled",milestones:[{bradburyPhase:3}]}));
+      }
+      const update=vi.spyOn(cases,"update").mockResolvedValue(undefined);
+      cases.tick(); await cases.drain();
+      expect(update.mock.calls.map(([j])=>j.phase)).toEqual(["evaluating","settled"]);
+      const first=update.mock.calls[1][0].id;
+      update.mockClear(); cases.tick(); await cases.drain();
+      expect(update.mock.calls.map(([j])=>j.phase)).toEqual(["evaluating","settled"]);
+      expect(update.mock.calls[1][0].id).not.toBe(first);
+    } finally {db.close();rmSync(root,{recursive:true,force:true});}
+  });
   it("backfills Phase 3 jury history for settled jobs without sending old notices after restart", async () => {
     const folder = mkdtempSync(join(tmpdir(),"court-archive-three-"));
     const db = new Journal(join(folder,"journal"));

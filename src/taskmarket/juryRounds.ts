@@ -12,6 +12,12 @@ type StoredRound = {
   round: bigint; votesCommitted: bigint; votesRevealed: bigint; result: number;
   roundValidators: Address[]; validatorVotes: number[];
 };
+function needsPagedRead(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  // Splitting a quota error into several more reads exhausts the same quota.
+  return !/rate limit|too many requests|429/i.test(message) &&
+    /revert|response.*large|return.*large|response size|out of gas|gas.*cap|no data|not supported/i.test(message);
+}
 export function publicRound(round: StoredRound, expected: number): JuryRound {
   const { roundValidators, validatorVotes } = round;
   if (round.round !== BigInt(expected) || roundValidators.length !== validatorVotes.length ||
@@ -52,6 +58,17 @@ async function pagedRound(client: PublicClient, tx: Hash, round: bigint, blockNu
 }
 
 export async function juryRounds(client: PublicClient, tx: Hash, blockNumber: bigint) {
+  // ConsensusData returns the complete indexed round history in one call.
+  // Only the public roster, execution votes and counters leave this process.
+  const data = testnetBradbury.consensusDataContract!;
+  try {
+    const [record,rows] = await client.readContract({address:data.address,abi:data.abi,functionName:"getTransactionAllData",
+      args:[tx],blockNumber}) as [{id:Hash},StoredRound[]];
+    if (record.id.toLowerCase() !== tx.toLowerCase()) throw new Error("Bradbury ruling identity mismatch");
+    return rows.flatMap((r,i) => r.roundValidators.length ? [publicRound(r,i)] : []);
+  } catch (error) {
+    if (!needsPagedRead(error)) throw error;
+  }
   const {address, abi} = testnetBradbury.roundsStorageContract!;
   const last = await client.readContract({address, abi, functionName:"getRoundNumber", args:[tx], blockNumber}) as bigint;
   // The protocol fee schedule's MAX_ROUNDS is a uint8.
@@ -59,7 +76,10 @@ export async function juryRounds(client: PublicClient, tx: Hash, blockNumber: bi
   const rounds = [];
   for (let index = 0; index <= Number(last); index++) {
     const stored = await client.readContract({address, abi, functionName:"getRoundData", args:[tx, BigInt(index)], blockNumber})
-      .catch(() => pagedRound(client,tx,BigInt(index),blockNumber)) as StoredRound;
+      .catch(error => {
+        if (!needsPagedRead(error)) throw error;
+        return pagedRound(client,tx,BigInt(index),blockNumber);
+      }) as StoredRound;
     if (stored.roundValidators.length === 0 && stored.votesCommitted === 0n && stored.votesRevealed === 0n) continue;
     rounds.push(publicRound(stored, index));
   }

@@ -25,11 +25,11 @@ def valid_jury_fields(item):
     def count(value, cap):
         return type(value) is int and 0 <= value <= cap
 
-    if not {"rounds", "history", "quote", "juryStale"}.intersection(item):
+    if not {"rounds", "history", "quote", "juryStale", "quoteStale"}.intersection(item):
         return True
     if item.get("bradburyPhase") != 3 or not re.fullmatch(r"0x[0-9a-fA-F]{64}", item.get("tx", "")):
         return False
-    if "juryStale" in item and item["juryStale"] is not True:
+    if any(field in item and item[field] is not True for field in ("juryStale", "quoteStale")):
         return False
     if "quote" in item:
         q = item["quote"]
@@ -137,7 +137,7 @@ def serve_cases(bucket, network, socket_path):
                             ("winner" in b and not re.fullmatch(r"0x[0-9a-f]{40}", b["winner"]))):
                         return self.send_error(400)
                 for item in record["milestones"]:
-                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score", "refreshPending", "rounds", "history", "quote", "juryStale"} or
+                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score", "refreshPending", "rounds", "history", "quote", "juryStale", "quoteStale"} or
                             not valid_jury_fields(item) or
                             ("refreshPending" in item and item["refreshPending"] is not True) or
                             ("entryTx" in item and not re.fullmatch(r"0x[0-9a-f]{64}", item["entryTx"])) or

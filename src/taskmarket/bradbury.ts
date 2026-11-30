@@ -5,6 +5,7 @@ import { TransactionHashVariant, type Hash as GenHash } from "genlayer-js/types"
 import { privateKeyToAccount } from "viem/accounts";
 import {
   createPublicClient,
+  fallback,
   http,
   keccak256,
   parseEventLogs,
@@ -18,7 +19,7 @@ import {
 import { address, commitment, entryEvidence, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { webSources } from "./webSources.js";
 import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
-import { bradburyDeployment, createBradburyClient, depositCeiling, juryFeeOptions, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
+import { bradburyDeployment, bradburyEndpoint, createBradburyClient, depositCeiling, juryFeeOptions, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
 export const code = readFileSync(
   fileURLToPath(
@@ -53,6 +54,11 @@ export function inputs(job: Job, j: Judgment) {
   return [job.agreement.brief, JSON.stringify(e.files), milestone.rubric, JSON.stringify(metadata)];
 }
 const evm = createPublicClient({ transport: http(orbitEndpoint) });
+// Keep public jury observation off the signing RPC's shared source-IP quota.
+// Both official endpoints serve the same Orbit genesis and Phase 3 contracts.
+const juryReader = createPublicClient({transport:fallback([
+  http(bradburyEndpoint,{retryCount:0,timeout:4000}),http(orbitEndpoint,{retryCount:0,timeout:4000}),
+],{retryCount:0})});
 const observer = createBradburyClient();
 export async function publicRulingId(j: Judgment) {
   if (j.tx || !j.evmTx || j.bradburyPhase !== 3) return j.tx;
@@ -70,14 +76,16 @@ export type LiveRuling = {
   status: string;
   rounds?: JuryRound[];
   quote?: AppealQuote;
+  quoteStale?: true;
+  juryStale?: true;
   decision?: string;
   deadline?: number;
   result?: { verdict: string; reasoning: string };
 };
-export async function observeRuling(tx: Hash): Promise<LiveRuling> {
+export async function observeRuling(tx: Hash, lifecycleOnly = false): Promise<LiveRuling> {
   const { address: data, abi } = testnetBradbury.consensusDataContract!;
-  const block = await evm.getBlock();
-  const lifecycle = await evm.readContract({ address: data, abi, functionName: "getTransactionLifecycle",
+  const block = await juryReader.getBlock();
+  const lifecycle = await juryReader.readContract({ address: data, abi, functionName: "getTransactionLifecycle",
     args: [tx, block.timestamp], blockNumber: block.number }) as {
       storedStatus: number; decisionActive: boolean;
       latestDecision: { decisionId: bigint; appealDeadline: bigint };
@@ -87,12 +95,13 @@ export async function observeRuling(tx: Hash): Promise<LiveRuling> {
     "Validators timeout", "Leader timeout", "Leader revealing"][Number(lifecycle.storedStatus)] ?? "Processing";
   const latest = lifecycle.latestDecision;
   // Jury/quote RPC availability must never suppress the underlying decision or its deadline.
-  const [rounds, quote] = await Promise.all([
-    juryRounds(evm, tx, block.number).catch(() => undefined),
-    lifecycle.decisionActive && block.timestamp < latest.appealDeadline
-      ? appealQuote(evm, tx, latest.decisionId, latest.appealDeadline, block.number).catch(() => undefined) : undefined,
+  const [jury, charge] = await Promise.all([
+    lifecycleOnly ? {} : juryRounds(juryReader, tx, block.number).then(rounds => ({rounds}), () => ({juryStale:true as const})),
+    !lifecycleOnly && lifecycle.decisionActive && block.timestamp < latest.appealDeadline
+      ? appealQuote(juryReader, tx, latest.decisionId, latest.appealDeadline, block.number)
+        .then(quote => quote ? {quote} : {}, () => ({quoteStale:true as const})) : {},
   ]);
-  const ruling = { status, ...(rounds && {rounds}), ...(quote && {quote}) };
+  const ruling = { status, ...jury, ...charge };
   if (!lifecycle.decisionActive && (status !== "Finalized" || !latest.appealDeadline)) return ruling;
   const decision = String(lifecycle.latestDecision.decisionId);
   const deadline = Number(lifecycle.latestDecision.appealDeadline);
