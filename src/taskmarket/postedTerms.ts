@@ -40,6 +40,26 @@ export function descriptionForPosting(agreement: Agreement): string {
   return formattedTerms(post) ? description : losslessDescription(agreement);
 }
 
+function plainMilestones(post: Posting): Agreement["milestones"] {
+  const declarations = [...post.description.matchAll(/^Web evidence:[ \t]*([^\r\n]*)/gim)];
+  const hosts = declarations.flatMap(match => match[1].split(",").map(s => s.trim().toLowerCase()));
+  const domains = webDomains.safeParse(hosts);
+  if (declarations.length && (!domains.success || webSources(domains.data,[post.description]).urls.length > 3))
+    throw new Review("Web evidence requires public domains and up to three cited pages");
+  const web = declarations.length && domains.success ? {webDomains:domains.data} : {};
+  const lines = [...post.description.matchAll(/^Milestone:[ \t]*([^\r\n]*)/gim)].map(match => match[1]);
+  if (lines.some(line => /^\d+(?:\.\d+)?\s+(?:test\s+)?OUSD\b/i.test(line) || line.includes("|"))) {
+    if (post.mode !== "claim") throw new Review("Priced milestones require a claim task");
+    return lines.map((line,i) => {
+      const price = line.match(/^(\d{1,25}(?:\.\d{1,6})?) (?:test )?OUSD[ \t]*\|[ \t]*(.+)$/i);
+      if (!price) throw new Review("Write each priced line as Milestone: 1 OUSD | acceptance criterion");
+      return {id:"milestone-"+(i+1), awardUnits:String(parseUnits(price[1],6)), rubric:price[2].trim(), ...web};
+    });
+  }
+  return [{id:post.mode === "claim" ? "delivery" : "prize", awardUnits:String(post.reward),
+    rubric:"Evaluate the submission against the requirements and acceptance criteria in the posted task brief. Score the full deliverable on a scale of 0 to 100. A score of 70 or higher passes. Require evidence for claims the brief asks the worker to substantiate.", ...web}];
+}
+
 export function postedTerms(post: Posting): Agreement {
   const {description, mode, reward, feeBps} = post;
   if (!["claim","bounty"].includes(mode) || reward <= 0n || feeBps !== 0)
@@ -57,17 +77,10 @@ export function postedTerms(post: Posting): Agreement {
   } else if (/^(?:Agreement reference:|Milestone · |Rulings: GenLayer Bradbury|Escrow: .* on Tempo )/m.test(description)) {
     terms = formattedTerms(post);
   } else {
-    const declarations = [...description.matchAll(/^Web evidence:[ \t]*([^\r\n]*)$/gim)];
-    const hosts = declarations.flatMap(match => match[1].split(",").map(s => s.trim().toLowerCase()));
-    const domains = webDomains.safeParse(hosts);
-    if (declarations.length && (!domains.success || webSources(domains.data,[description]).urls.length > 3))
-      throw new Review("Web evidence requires public domains and up to three cited pages");
     const parsed = newAgreementSchema.safeParse({version:"genlayer-taskmarket/v2", settlementNetwork,
       rulingNetwork:"bradbury-testnet", ...(mode === "bounty" && {mode}), brief:description,
       rubricVersion:"taskmarket-posted-brief-v1", rewardUnits:String(reward), evaluatorFeeBps:feeBps,
-      milestones:[{id:mode === "claim" ? "delivery" : "prize", awardUnits:String(reward),
-        rubric:"Evaluate the submission against the requirements and acceptance criteria in the posted task brief. Score the full deliverable on a scale of 0 to 100. A score of 70 or higher passes. Require evidence for claims the brief asks the worker to substantiate.",
-        ...(declarations.length && domains.success && {webDomains:domains.data})}]});
+      milestones:plainMilestones(post)});
     if (parsed.success) terms = parsed.data;
   }
   if (!terms || (terms.mode ?? "claim") !== mode || BigInt(terms.rewardUnits) !== reward || terms.evaluatorFeeBps !== feeBps)

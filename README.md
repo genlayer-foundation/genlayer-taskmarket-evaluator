@@ -82,7 +82,14 @@ Choose **Who checks the work → Choose from listed evaluators → Internet Cour
 
 Use direct tasks with a public brief and submissions, zero platform and evaluator fees, no stake, and no award-transforming hook. The jury reads UTF-8 plain text, Markdown, CSV or JSON, up to 48 KiB per entry. For web verification, add a line such as `Web evidence: docs.genlayer.com` to the ordinary brief and cite one to three public HTTPS pages from the named domains in the brief or submission.
 
-For a claim with separately priced milestones, generate its full public description from a v2 agreement and paste it into the task. Use `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet` for mainnet. Complete v2 JSON agreements also work. The service checks the published amounts against escrow and automatically preserves each milestone’s rubric, price and web-source domains. [Priced milestone example](examples/taskmarket/research.json) · [Bounty example](examples/taskmarket/bounty.json)
+Price claim milestones in the ordinary posting form with up to eight lines. Their amounts must sum to the funded reward. A jury rules on each line independently. For example, a 5 OUSD claim can include these two lines.
+
+```text
+Milestone: 3 OUSD | Verify the totals in the CSV.
+Milestone: 2 OUSD | Explain every discrepancy in the report.
+```
+
+For named milestones or different web domains per milestone, generate the public description from a v2 agreement and paste it into the task. Use `TASKMARKET_SETTLEMENT_NETWORK=tempo-mainnet` for mainnet. Complete v2 JSON agreements also work. The service checks the published amounts against escrow and automatically preserves each milestone’s rubric, price and web-source domains. [Priced milestone example](examples/taskmarket/research.json) · [Bounty example](examples/taskmarket/bounty.json)
 
 ```sh
 npm run --silent taskmarket:evaluator -- describe examples/taskmarket/fixed.json

@@ -33,6 +33,15 @@ describe("the terms on a public posting", () => {
     a.brief = "Short title\n\t  Full specifications with intentional spacing.";
     expect(termsFor(a,descriptionForPosting(a))).toEqual(a);
   });
+  it("accepts priced lines in an ordinary claim and checks every price against escrow",()=>{
+    const description = "Reconcile the order.\r\nMilestone: 0.75 OUSD | Show the correct total.\r\nMilestone: 0.25 OUSD | Explain discrepancies.";
+    const a = postedTerms({...post,description});
+    expect(a.milestones.map(m=>[m.id,m.awardUnits,m.rubric])).toEqual([
+      ["milestone-1","750000","Show the correct total."],["milestone-2","250000","Explain discrepancies."]]);
+    expect(()=>postedTerms({...post,description:description.replace("0.75","0.70")})).toThrow();
+    expect(()=>postedTerms({...post,description:description.replace("0.25 OUSD","0.25 ETH")})).toThrow();
+    expect(()=>postedTerms({...post,mode:"bounty",description})).toThrow();
+  });
   it("uses the plain brief for the full award and accepts a public web declaration",()=>{
     const a=postedTerms({...post,description:post.description+"\nWeb evidence: docs.genlayer.com"});
     expect(a.milestones).toMatchObject([{awardUnits:"1000000",webDomains:["docs.genlayer.com"]}]);
