@@ -161,7 +161,7 @@ async function main() {
     const ports = { ...tempo, wallet, judge, collect: collectEvidence, casePublished: notices.casePublished.bind(notices) };
     if (command !== "once") {
       notices.tick();
-      noticeTimer = setInterval(notices.tick.bind(notices), 1000);
+      noticeTimer = setInterval(notices.tick.bind(notices), 10_000);
     }
     const offerPath = command === "work" ? process.env.TASKMARKET_ACCEPT_BRIEF : undefined;
     const offer = offerPath
