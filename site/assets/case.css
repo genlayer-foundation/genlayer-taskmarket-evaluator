@@ -1,3 +1,4 @@
+#milestones { overflow-wrap: anywhere; }
 .live-milestone, .case-guide { margin-block: 2rem; padding-block: 1.5rem; border-top: 1px solid var(--line); }
 .live-milestone h2, .case-guide h2 { font: 2rem/1.2 var(--serif); }
 .live-milestone h3 { text-transform: capitalize; }
