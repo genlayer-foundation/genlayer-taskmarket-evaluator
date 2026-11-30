@@ -20,6 +20,7 @@ function render(data) {
   for (const m of data.milestones) {
     const card = el("article", ""); card.className = "live-milestone";
     card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",evidenceLabel(m.webDomains)));
+    if (m.refreshPending) card.append(el("p","Last observed ruling. Reconnecting to Bradbury. Open the ruling to check the current appeal status."));
     if (validId(m.entryTx)) {
       card.append(link(m.entryTx === data.bounty?.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry",
         (network === "tempo-mainnet" ? "https://explore.tempo.xyz/tx/" : "https://explore.testnet.tempo.xyz/tx/") + m.entryTx));
@@ -36,7 +37,7 @@ function render(data) {
       card.append(el("p","Decision " + m.decision + " · Appeal deadline " + new Date(epoch).toISOString().replace("T"," ").replace(".000Z"," UTC")));
       const clock = el("strong",""); clock.dataset.deadline = String(epoch); card.append(clock);
     }
-    if (m.bradburyPhase === 3 && validId(m.tx) && !["Finalized","Canceled"].includes(m.status)) {
+    if (!m.refreshPending && m.bradburyPhase === 3 && validId(m.tx) && !["Finalized","Canceled"].includes(m.status)) {
       const commands = el("details",""); commands.dataset.expires = String((m.deadline || 0) * 1000);
       commands.append(el("summary", m.decision ? "Check the quote and appeal with the GenLayer CLI" : "Prepare the commands for this ruling"),
         el("p","Once the jury has issued an eligible decision, check the quote. Use the second command only if you want to fund an appeal from your wallet."),

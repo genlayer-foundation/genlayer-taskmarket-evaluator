@@ -41,7 +41,7 @@ describe("participant appeal notices", () => {
       let state: LiveRuling = { status:"Pending" };
       const io = {
         now: () => clock, base: "https://court.example", id: async () => txId,
-        observe: async () => state, reasons: async () => ({verdict:"approve" as const,reasoning:"Submission meets the terms."}),
+        observe: vi.fn(async () => state), reasons: async () => ({verdict:"approve" as const,reasoning:"Submission meets the terms."}),
         publish: vi.fn(async (doc: LiveCase) => {snapshots.push(doc);}),
         send: vi.fn(async (wallet: string, _subject: string, _body: string, _key: string) => {
           if (blocked && wallet === job.evidence!.worker) throw new Error("inbox unavailable");
@@ -68,6 +68,11 @@ describe("participant appeal notices", () => {
       for (const wallet of [job.evidence!.requester,job.evidence!.worker]) {
         expect(io.send.mock.calls.some(([to,,body])=>to===wallet && body.includes("Submission meets the terms.") && body.includes("00:01:10.000Z") && body.includes(tx!))).toBe(true);
       }
+      io.observe.mockRejectedValueOnce(new Error("Temporary Bradbury read failure"));
+      await service.update(job); await service.drain();
+      expect(snapshots.at(-1)?.milestones[0]).toMatchObject({tx, status:"Accepted", decision:"1", deadline:70, refreshPending:true});
+      await service.update(job); await service.drain();
+      expect(snapshots.at(-1)?.milestones[0].refreshPending).toBeUndefined();
       const count = io.send.mock.calls.length;
       const recovered = new CaseNotices(db,io);
       await recovered.update(job); await recovered.drain();

@@ -45,7 +45,8 @@ def serve_cases(bucket, network, socket_path):
                             ("winner" in b and not re.fullmatch(r"0x[0-9a-f]{40}", b["winner"]))):
                         return self.send_error(400)
                 for item in record["milestones"]:
-                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score"} or
+                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score", "refreshPending"} or
+                            ("refreshPending" in item and item["refreshPending"] is not True) or
                             ("entryTx" in item and not re.fullmatch(r"0x[0-9a-f]{64}", item["entryTx"])) or
                             ("score" in item and (type(item["score"]) is not int or not 0 <= item["score"] <= 100)) or
                             ("bradburyPhase" in item and item["bradburyPhase"] not in (2, 3)) or

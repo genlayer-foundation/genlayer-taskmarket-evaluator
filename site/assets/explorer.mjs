@@ -168,7 +168,7 @@ function render() {
     const stage = final || juryStage(snapshot?.phase || row.phase, ms);
     const inProgress = row.active && !final;
     if (!decision || decision === stage || (decision === "in_progress" && inProgress))
-      visible.push({row, stage, ms, inProgress, stale: staleLive.has(caseKey(row))});
+      visible.push({row, stage, ms, inProgress, stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
   }
   clear.hidden = !["q","venue","network","verdict","case"].some(k => params.get(k));
   const signature = JSON.stringify([params.toString(), visible]);

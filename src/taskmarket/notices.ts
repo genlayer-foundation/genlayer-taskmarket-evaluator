@@ -8,7 +8,7 @@ import { cli } from "./tempo.js";
 import type { Journal } from "./store.js";
 
 const appealGuide = "Either party can ask a larger GenLayer jury to review a provisional ruling. Have a Bradbury wallet funded with test GEN before judging starts. The quote covers the bond and extra jury work. Allow for gas too. A failed appeal can cost you the bond. The appeal must reach the chain before its deadline. A Taskmarket appeal is separate.";
-export type CaseMilestone = LiveRuling & { milestone: string; entryTx?: Hash; score?: number; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
+export type CaseMilestone = LiveRuling & { milestone: string; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
 export type LiveCase = { id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
 type IO = {
   base: string;
@@ -105,7 +105,10 @@ export class CaseNotices {
     const identity = { milestone: j.milestone, tx, evmTx: j.evmTx, bradburyPhase: 3 as const };
     if (j.result && previous?.tx === tx && previous.status === "Finalized" && previous.result) return { ...previous, ...identity };
     const observation = await this.io.observe(tx).catch(() => undefined);
-    if (!observation) return { ...identity, status: "Checking Bradbury" };
+    if (!observation) {
+      if (previous?.tx === tx && previous.decision && previous.deadline) return {...previous, ...identity, refreshPending:true};
+      return { ...identity, status: "Checking Bradbury" };
+    }
     const result = observation.decision && (this.reasons.get(tx + ":" + observation.decision) ??
       (previous?.tx === tx && previous.decision === observation.decision && previous.status === observation.status ? previous.result : undefined));
     const ruling = j.result ?? result;
@@ -113,7 +116,7 @@ export class CaseNotices {
       ...(ruling ? { result: { verdict: ruling.verdict, reasoning: ruling.reasoning.slice(0,6000) } } : {}) };
   }
   private async loadReasons(job: Job, j: Judgment, m: CaseMilestone) {
-    if (!m.tx || !m.decision || m.status !== "Accepted" || m.result) return;
+    if (m.refreshPending || !m.tx || !m.decision || m.status !== "Accepted" || m.result) return;
     const result = await this.io.reasons(job,j,m.tx);
     if (!result) return;
     const latest = await this.io.observe(m.tx);
@@ -161,7 +164,7 @@ export class CaseNotices {
     const tag = "Internet Court · ";
     if (job.phase === "evaluating") this.mail(job, "invite:" + job.evidence.submitTx, tag + "follow your case", appealGuide + ref);
     for (const m of milestones) {
-      if (!m.tx) continue;
+      if (!m.tx || m.refreshPending) continue;
       const details = "\nMilestone: " + m.milestone + "\nBradbury ruling ID: " + m.tx + ref;
       if (m.status === "Finalized") {
         if (m.result) this.mail(job, "final:" + m.tx, tag + "final jury ruling on " + m.milestone,
