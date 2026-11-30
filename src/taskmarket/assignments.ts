@@ -1,3 +1,4 @@
+import {verifyPublicProject} from "./projects.js";
 import type {Address, Hash} from "viem";
 import {taskDetail} from "./evidence.js";
 import {address, bountyMode, claimMode, digest, hash, Review} from "./model.js";
@@ -53,10 +54,11 @@ export class Assignments {
     const t = await this.io.taskDetail(id);
     if (t.evaluator !== this.wallet || t.requester !== address.parse(s.task.requester) || t.mode !== mode)
       throw new Error("Waiting for the public assignment to match Tempo");
-    if (t.projectId != null || t.taskVisibility !== "public" || t.submissionVisibility !== "public" || t.platformFeeBps !== 0 || t.hasAccessPassword)
-      throw new Review("Only direct tasks with public briefs and public submissions can be published");
+    if (t.taskVisibility !== "public" || t.submissionVisibility !== "public" || t.platformFeeBps !== 0 || t.hasAccessPassword)
+      throw new Review("Only tasks with public briefs and public submissions can be published");
+    const project = await verifyPublicProject(t,s.project);
     const agreement = postedTerms({mode,description:t.description,reward:s.task.reward,feeBps:s.config.evaluatorFeeBps});
-    this.journal.track(id,agreement,digest(t.description));
+    this.journal.track(id,agreement,digest(t.description),project);
   }
 
   async tick() {

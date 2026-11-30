@@ -1,3 +1,4 @@
+import {sameProject,verifyPublicProject} from "./projects.js";
 import { zeroHash, zeroAddress, type Address } from "viem";
 import { claimMode, bountyMode, address, decide, Review, type Job, type Judgment } from "./model.js";
 import type { MarketState } from "./tempo.js";
@@ -18,9 +19,13 @@ export type Ports = {
   settlement: typeof tempo.settlement;
   recoverVerdict: typeof tempo.recoverVerdict;
   verifySent: typeof tempo.verifySent;
+  recheckProject?: typeof verifyPublicProject;
 };
 function assertTerms(job: Job, s: MarketState, wallet: Address) {
   if (
+    !sameProject(job.project,s.project) ||
+    (s.project && [s.config.evaluator,s.config.disputeResolver,s.task.worker].some(a =>
+      a !== zeroAddress && [s.project!.creator,s.project!.owner,s.project!.operator,s.project!.pool].includes(address.parse(a)))) ||
     s.task.id !== job.id ||
     s.task.mode !== (job.agreement.mode === "bounty" ? bountyMode : claimMode) ||
     s.task.reward !== BigInt(job.agreement.rewardUnits) ||
@@ -158,6 +163,12 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
     }
     const j = (job.bountyEntries && (job.judgments.find(x => x.signed && !x.tx) ??
       job.judgments.find(x => !x.tx && !x.result))) || job.judgments.find(x => !x.result);
+    if (job.project && ((!j && job.decision && !job.evaluateTx) || (j && !j.tx && !j.evmTx && !j.signed))) {
+      const project = await (p.recheckProject ?? verifyPublicProject)(await evidence.taskDetail(job.id),s.project);
+      if (project?.fundingTx !== job.project.fundingTx || job.bountyEntries?.some(entry =>
+        [job.project!.owner,job.project!.operator,job.project!.creator,job.project!.pool].includes(entry.worker)))
+        throw new Review("The project funding or worker authority changed before evaluation");
+    }
     if (j) {
       if (!j.signed && !j.tx && !j.evmTx && p.casePublished && !p.casePublished(job)) return;
       await p.judge(job, j, save);

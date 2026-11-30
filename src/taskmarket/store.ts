@@ -34,12 +34,13 @@ export class Journal {
     this.lock = new DatabaseSync(this.path + ".worker");
     this.lock.exec("BEGIN EXCLUSIVE");
   }
-  track(input: string, agreement: Agreement, postedDescriptionHash?: Job["postedDescriptionHash"]) {
+  track(input: string, agreement: Agreement, postedDescriptionHash?: Job["postedDescriptionHash"], project?:Job["project"]) {
     const id = hash.parse(input);
     const job: Job = {
       id,
       phase: "tracked",
       ...(postedDescriptionHash && {postedDescriptionHash}),
+      ...(project && {project}),
       agreement,
       judgments: [],
       updated: new Date().toISOString(),

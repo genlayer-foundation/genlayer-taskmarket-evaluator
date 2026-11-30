@@ -1,3 +1,4 @@
+import {readProject} from "./projects.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -144,7 +145,9 @@ export async function state(id: Hash) {
     const start = clock.decisionStartAt > task.expiryTime ? clock.decisionStartAt : task.expiryTime;
     contest = {count, deadline:Number(start + BigInt(config.evaluationWindow)) * 1000, block:block.number};
   }
+  const project = await readProject(id,block.number,task.reward);
   return {
+    ...(project && {project}),
     ...(contest && {contest}),
     task,
     config,

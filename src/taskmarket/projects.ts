@@ -1,0 +1,76 @@
+import {createPublicClient,http,parseAbi,parseEventLogs,zeroAddress,type Hash,type TransactionReceipt,type Address} from "viem";
+import {z} from "zod";
+import {api,chainId,rpc,diamond,address,hash,Review,type ProjectBinding} from "./model.js";
+import {ousd} from "./model.js";
+
+const client = createPublicClient({transport:http(rpc)});
+const abi = parseAbi([
+  "function projectOf(bytes32) view returns (uint256)",
+  "function getProject(uint256) view returns ((address owner,uint64 endsAt,uint32 taskGraceSecs,bool closed,uint256 funded,uint256 available))",
+  "function taskCreatedBy(bytes32) view returns (address)", "function taskOperator(bytes32) view returns (address)",
+  "function fundingPool() view returns (address)", "function escrowRecord(bytes32) view returns (uint256 booked,bool tracked)",
+  "event ProjectTaskCreated(uint256 indexed projectId,bytes32 indexed taskId,address indexed createdBy,uint256 amount)",
+  "event ProjectPoolDrawn(uint256 indexed projectId,bytes32 indexed taskId,uint256 amount)",
+  "event Transfer(address indexed from,address indexed to,uint256 value)",
+]);
+export type ChainProject = Omit<ProjectBinding,"fundingTx"> & {booked:bigint; tracked:boolean; reward:bigint};
+type ProjectTask = {id: Hash; projectId?:unknown; escrowTxHash?:string; taskVisibility:string; submissionVisibility:string;
+  hasAccessPassword?: boolean; requester:Address; evaluator:Address|null};
+const no = (reason:string):never => {throw new Review("Project assignment: " + reason);};
+export async function readProject(id:Hash, blockNumber:bigint, reward:bigint):Promise<ChainProject|undefined> {
+  const ctx = {address:diamond,abi,blockNumber} as const;
+  const projectId = await client.readContract({...ctx,functionName:"projectOf",args:[id]});
+  if (!projectId) return;
+  const [p,creator,operator,pool,[booked,tracked]] = await Promise.all([
+    client.readContract({...ctx,functionName:"getProject",args:[projectId]}),
+    client.readContract({...ctx,functionName:"taskCreatedBy",args:[id]}),
+    client.readContract({...ctx,functionName:"taskOperator",args:[id]}),
+    client.readContract({...ctx,functionName:"fundingPool"}),
+    client.readContract({...ctx,functionName:"escrowRecord",args:[id]}),
+  ]);
+  return {id:String(projectId),owner:address.parse(p.owner),creator:address.parse(creator),operator:address.parse(operator),
+    pool:address.parse(pool),booked,tracked,reward};
+}
+export function verifyProjectFunding(id:Hash, project:ChainProject, receipt:TransactionReceipt) {
+  const logs = receipt.logs.filter(l => l.address.toLowerCase() === diamond.toLowerCase());
+  const created = parseEventLogs({abi,eventName:"ProjectTaskCreated",logs});
+  const draws = parseEventLogs({abi,eventName:"ProjectPoolDrawn",logs});
+  const transfers = parseEventLogs({abi,eventName:"Transfer",logs:receipt.logs.filter(l=>l.address.toLowerCase()===ousd)})
+    .filter(l=>address.parse(l.args.from)===project.pool && address.parse(l.args.to)===diamond.toLowerCase());
+  if (receipt.status!=="success" || !project.tracked || project.reward<=0n || project.booked!==project.reward ||
+      created.length!==1 || draws.length!==1 || transfers.length!==1 || transfers[0].args.value!==project.reward ||
+      ![created[0],draws[0]].every(l=>l.args.taskId===id && String(l.args.projectId)===project.id && l.args.amount===project.reward) ||
+      address.parse(created[0].args.createdBy)!==project.creator)
+    no("the creation receipt and booked escrow must identify one funded task and its pool");
+}
+const publicMembership = z.object({project:z.object({chainId:z.literal(chainId),projectId:z.number().int().positive(),owner:address}),
+  createdBy:address,operator:address.nullable()});
+const projectIO = {
+  async membership(id:Hash) {
+    const res=await fetch(new URL("/api/projects/by-task/"+id+"?chainId="+chainId,api),{redirect:"error",signal:AbortSignal.timeout(10000)});
+    if (!res.ok) throw new Error("Waiting for the public project record");
+    return publicMembership.parse(await res.json());
+  },
+  receipt:(tx:Hash)=>client.getTransactionReceipt({hash:tx}),
+};
+export async function verifyPublicProject(t:ProjectTask,p?:ChainProject, io=projectIO):Promise<ProjectBinding|undefined> {
+  if (!p && t.projectId == null) return;
+  if (!p || typeof t.projectId!=="number" || !Number.isSafeInteger(t.projectId) || String(t.projectId)!==p.id)
+    return no("marketplace and chain membership differ");
+  if (t.taskVisibility!=="public" || t.submissionVisibility!=="public" || t.hasAccessPassword || !t.evaluator ||
+      [p.creator,p.owner,p.pool].includes(zeroAddress) || [p.creator,p.owner,p.operator,p.pool].includes(t.evaluator) ||
+      ![p.owner,p.operator].includes(t.requester) || (p.operator===zeroAddress ? p.creator!==p.owner : p.creator!==p.operator))
+    return no("public visibility or requester authority could not be verified");
+  const fundingTx=hash.safeParse(t.escrowTxHash);
+  if (!fundingTx.success) return no("missing project funding receipt");
+  const [publicRow,receipt]=await Promise.all([io.membership(t.id),io.receipt(fundingTx.data)]);
+  if (String(publicRow.project.projectId)!==p.id || publicRow.project.chainId!==chainId || publicRow.project.owner!==p.owner ||
+      publicRow.createdBy!==p.creator || (publicRow.operator??zeroAddress)!==p.operator || receipt.transactionHash!==fundingTx.data)
+    return no("public project record differs from the onchain project and authority");
+  verifyProjectFunding(t.id,p,receipt);
+  return {id:p.id,owner:p.owner,operator:p.operator,creator:p.creator,pool:p.pool,fundingTx:fundingTx.data};
+}
+export function sameProject(binding:ProjectBinding|undefined, live:ChainProject|undefined) {
+  return binding && live ? (["id","owner","operator","creator","pool"] as const).every(k=>binding[k]===live[k]) &&
+    live.tracked && live.booked===live.reward : !binding && !live;
+}

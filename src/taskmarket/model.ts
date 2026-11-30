@@ -2,6 +2,7 @@ import { keccak256, stringToHex, type Address, type Hash, zeroAddress } from "vi
 import { z } from "zod";
 import { webDomains, webSources } from "./webSources.js";
 
+export const ousd = "0x20c0000000000000000000006a37da5c996874be";
 export const claimMode = keccak256(stringToHex("TMP.mode.claim")).slice(0, 10) as Hash;
 export const bountyMode = keccak256(stringToHex("TMP.mode.bounty")).slice(0, 10) as Hash;
 export const settlementNetwork = z.enum(["tempo-testnet", "tempo-mainnet"]).parse(
@@ -129,6 +130,9 @@ export type Decision = {
   evidenceHash: Hash;
   winningEntry?: Hash;
 };
+export type ProjectBinding = {
+  id: string; owner: Address; operator: Address; creator: Address; pool: Address; fundingTx: Hash;
+};
 export type Settlement = {
   tx: Hash;
   block: string;
@@ -150,6 +154,7 @@ export type Job = {
   phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled" | "window_closed";
   evidence?: Evidence;
   postedDescriptionHash?: Hash;
+  project?: ProjectBinding;
   bountyEntries?: Evidence[];
   bountyDeadline?: number;
   judgments: Judgment[];

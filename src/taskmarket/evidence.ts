@@ -60,6 +60,7 @@ const taskSchema = z.object({
   evaluator: address.nullable(),
   status: z.string(),
   projectId: z.unknown(),
+  escrowTxHash: z.string().optional(),
   hooks: z.array(z.unknown()),
   platformFeeBps: z.number(),
 });
@@ -134,7 +135,7 @@ async function validatedTask(job: Job, requester: Source["requester"], evaluator
     t.taskVisibility !== "public" ||
     t.submissionVisibility !== "public" ||
     t.hasAccessPassword ||
-    t.projectId != null ||
+    (t.projectId == null ? !!job.project : String(t.projectId) !== job.project?.id) ||
     t.platformFeeBps !== 0 ||
     t.requester !== requester ||
     t.evaluator !== evaluator
