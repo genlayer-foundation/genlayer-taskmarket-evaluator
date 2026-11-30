@@ -1,6 +1,7 @@
+import {postedTerms} from "./postedTerms.js";
 import {sameProject,verifyPublicProject} from "./projects.js";
 import { zeroHash, zeroAddress, type Address } from "viem";
-import { claimMode, bountyMode, address, decide, Review, type Job, type Judgment } from "./model.js";
+import { claimMode, bountyMode, address, commitment, digest, decide, Review, type Job, type Judgment } from "./model.js";
 import type { MarketState } from "./tempo.js";
 import * as tempo from "./tempo.js";
 import * as evidence from "./evidence.js";
@@ -21,6 +22,8 @@ export type Ports = {
   verifySent: typeof tempo.verifySent;
   observeDispute?: typeof tempo.observeDispute;
   recheckProject?: typeof verifyPublicProject;
+  taskDetail?: typeof evidence.taskDetail;
+  claimSubmission?: typeof evidence.currentClaimSubmission;
 };
 function assertTerms(job: Job, s: MarketState, wallet: Address) {
   if (
@@ -40,6 +43,46 @@ function assertTerms(job: Job, s: MarketState, wallet: Address) {
     s.transformingHook
   )
     throw new Review("Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms");
+}
+const missingProjectHold = "Expected a matching public task, evaluator and zero platform fee";
+function legacyProjectCandidate(job:Job) {
+  return !!job.postedDescriptionHash && !job.project && !job.scenario && !job.evidence && !job.bountyEntries &&
+    !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx && !job.settlement &&
+    !job.requesterResolution && !job.marketAppeal && !job.nativeDispute &&
+    (job.phase === "tracked" || (job.phase === "review" && job.message === missingProjectHold));
+}
+function recoverablePhase(job:Job,s:MarketState,wallet:Address) {
+  if (!s.project || s.verdict.issued || s.task.id!==job.id || address.parse(s.config.evaluator)!==wallet) return false;
+  if (job.agreement.mode==="bounty") return [0,3].includes(s.task.status) && !!s.contest && s.now<=s.contest.deadline;
+  return s.task.status===7 || ([0,1].includes(s.task.status) && s.now<=Number(s.task.expiryTime)*1000);
+}
+async function recoverProjectBinding(job:Job, p:Ports, observedAt:number) {
+  // The old discovery worker committed the description and terms but had no onchain project lookup.
+  // Use a finalized snapshot, then run the normal eligibility checks again before attaching any identity.
+  const s = await p.state(job.id,"finalized");
+  if (!recoverablePhase(job,s,p.wallet)) return;
+  const mode=job.agreement.mode ?? "claim";
+  const t = await (p.taskDetail ?? evidence.taskDetail)(job.id);
+  if (t.id!==job.id || t.mode!==mode || t.requester!==address.parse(s.task.requester) || t.evaluator!==p.wallet ||
+      !s.project || String(t.projectId)!==s.project.id) return; // Wait for the public index to catch up.
+  if (t.taskVisibility!=="public" || t.submissionVisibility!=="public" || t.hasAccessPassword!==false || t.platformFeeBps!==0 ||
+      digest(t.description)!==job.postedDescriptionHash) throw new Review("Project posting differs from the original public enrollment");
+  const terms = postedTerms({mode:t.mode, description:t.description, reward:s.task.reward, feeBps:s.config.evaluatorFeeBps});
+  if (commitment(terms)!==commitment(job.agreement)) throw new Review("Project terms differ from the original enrollment");
+  const project = await (p.recheckProject ?? verifyPublicProject)(t,s.project);
+  if (!project) return;
+  assertTerms({...job,project},s,p.wallet);
+  if (mode==="claim" && [1,7].includes(s.task.status)) {
+    const worker = address.parse(s.task.worker);
+    if (worker===zeroAddress || worker===p.wallet || worker===address.parse(s.config.disputeResolver) || t.claimedBy!==worker) return;
+    if (s.task.status===7) {
+      if (s.task.deliverable===zeroHash) return;
+      const sub = await (p.claimSubmission ?? evidence.currentClaimSubmission)(job.id,worker,s.task.deliverable);
+      await p.submissionBlock(sub.submitTxHash,job.id,worker,s.task.deliverable);
+      if (Math.max(s.now,observedAt)>await p.deadlineFromTransaction(sub.submitTxHash,s.config.evaluationWindow)) return;
+    }
+  }
+  return project;
 }
 export async function advance(job: Job, p: Ports, persist: () => void) {
   if (job.phase === "settled") {
@@ -75,6 +118,17 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
       job.phase = s.task.status === 5 ? "expired" : "cancelled";
       save();
       return;
+    }
+    if (s.project && legacyProjectCandidate(job)) {
+      if (!recoverablePhase(job,s,p.wallet)) return;
+      const project=await recoverProjectBinding(job,p,s.now);
+      if (project) {
+        assertTerms({...job,project},s,p.wallet);
+        job.project=project;
+        job.phase="tracked";
+        save();
+      }
+      return; // A fresh worker tick checks current terms before collecting evidence or starting a jury.
     }
     if (held && !(checkHeldVerdict && s.verdict.issued && [4,6,9].includes(s.task.status))) return;
     if (p.observeDispute && job.decision && s.verdict.issued && [4,6,9].includes(s.task.status)) {
@@ -185,7 +239,7 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
     const j = (job.bountyEntries && (job.judgments.find(x => x.signed && !x.tx) ??
       job.judgments.find(x => !x.tx && !x.result))) || job.judgments.find(x => !x.result);
     if (job.project && ((!j && job.decision && !job.evaluateTx) || (j && !j.tx && !j.evmTx && !j.signed))) {
-      const project = await (p.recheckProject ?? verifyPublicProject)(await evidence.taskDetail(job.id),s.project);
+      const project = await (p.recheckProject ?? verifyPublicProject)(await (p.taskDetail ?? evidence.taskDetail)(job.id),s.project);
       if (project?.fundingTx !== job.project.fundingTx || job.bountyEntries?.some(entry =>
         [job.project!.owner,job.project!.operator,job.project!.creator,job.project!.pool].includes(entry.worker)))
         throw new Review("The project funding or worker authority changed before evaluation");

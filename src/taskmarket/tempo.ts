@@ -130,8 +130,8 @@ export async function assignedTasks(wallet: Address, fromBlock: bigint, toBlock:
 export function minimumAppealSeconds() {
   return client.readContract({ ...at, functionName: "minAppealWindowSecs" });
 }
-export async function state(id: Hash) {
-  const block = await client.getBlock();
+export async function state(id: Hash, blockTag: "latest" | "finalized" = "latest") {
+  const block = await client.getBlock({blockTag});
   const ctx = { ...at, args: [id], blockNumber: block.number } as const;
   const [task, config, verdict, hooks] = await Promise.all([
     client.readContract({ ...ctx, functionName: "getTask" }),

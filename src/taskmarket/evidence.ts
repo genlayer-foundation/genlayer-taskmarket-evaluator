@@ -123,10 +123,14 @@ export async function collectEvidence(
 ): Promise<Evidence> {
   const t = await validatedTask(job, source.requester, source.evaluator);
   if (t.claimedBy !== source.worker) throw new Review("Assigned claim worker differs from the chain");
-  const subs = await submissions(job.id);
-  const matches = subs.filter(s => !s.rejectedAt && s.workerAddress === source.worker && s.deliverableHash === source.deliverable);
+  const submission = await currentClaimSubmission(job.id,source.worker,source.deliverable);
+  return readSubmission(job, t, submission, source, await verify(submission.submitTxHash));
+}
+export async function currentClaimSubmission(id:Job["id"], worker:Source["worker"], deliverable:Source["deliverable"]) {
+  const rows = await submissions(id);
+  const matches = rows.filter(s => !s.rejectedAt && s.workerAddress === worker && s.deliverableHash === deliverable);
   if (matches.length !== 1) throw new Error("Waiting for one indexed submission matching the onchain deliverable");
-  return readSubmission(job, t, matches[0], source, await verify(matches[0].submitTxHash));
+  return matches[0];
 }
 async function validatedTask(job: Job, requester: Source["requester"], evaluator: Source["evaluator"]) {
   const t = await taskDetail(job.id);
