@@ -133,7 +133,7 @@ export function simulation(job: Job, scenario: Scenario) {
           confidence: d.confidence,
           evidenceHash: d.evidenceHash,
           criteriaFlags: [],
-          awards: d.verdict === "reject" ? [] : [{ worker, amount: BigInt(d.awardUnits), rank: 1 }],
+          awards: d.verdict === "reject" ? [] : [{ worker:d.worker, amount: BigInt(d.awardUnits), rank: 1 }],
         };
         s.task.status = 8;
         if (scenario === "recovery")
@@ -149,7 +149,7 @@ export function simulation(job: Job, scenario: Scenario) {
     settlement: async (j) => ({
       tx: digest("finalize-verdict" + j.id),
       block: "12",
-      recipient: j.decision!.verdict === "reject" ? requester : worker,
+      recipient: j.decision!.verdict === "reject" ? requester : j.decision!.worker,
       units:
         j.decision!.verdict === "reject" ? j.agreement.milestones[0].awardUnits : j.decision!.awardUnits,
       kind: j.decision!.verdict === "reject" ? "refund" : "payment",

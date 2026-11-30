@@ -119,35 +119,56 @@ export async function collectEvidence(
   source: Source,
   verify: (tx: Evidence["submitTx"]) => Promise<bigint>,
 ): Promise<Evidence> {
+  const t = await validatedTask(job, source.requester, source.evaluator);
+  if (t.claimedBy !== source.worker) throw new Review("Assigned claim worker differs from the chain");
+  const subs = await submissions(job.id);
+  const matches = subs.filter(s => !s.rejectedAt && s.workerAddress === source.worker && s.deliverableHash === source.deliverable);
+  if (matches.length !== 1) throw new Error("Waiting for one indexed submission matching the onchain deliverable");
+  return readSubmission(job, t, matches[0], source, await verify(matches[0].submitTxHash));
+}
+async function validatedTask(job: Job, requester: Source["requester"], evaluator: Source["evaluator"]) {
   const t = await taskDetail(job.id);
   if (
-    t.mode !== "claim" ||
+    t.mode !== (job.agreement.mode ?? "claim") ||
     t.taskVisibility !== "public" ||
     t.submissionVisibility !== "public" ||
     t.projectId != null ||
     t.platformFeeBps !== 0 ||
-    t.requester !== source.requester ||
-    t.claimedBy !== source.worker ||
-    t.evaluator !== source.evaluator
+    t.requester !== requester ||
+    t.evaluator !== evaluator
   )
     throw new Review(
-      "Pilot requires a matching public, direct, single-worker claim with zero platform fee",
+      "Expected a matching public task, evaluator and zero platform fee",
     );
   // The operator pins the exact agreement before enrollment. The remote description must match every field.
   if (!matchesTaskDescription(t.description, job.agreement))
     throw new Review("Published task terms differ from enrolled terms");
-  const subs = z.array(subSchema).parse(await json(job.id + "/submissions"));
-  const matches = subs.filter(
-    (s) =>
-      s.taskId === job.id &&
-      !s.rejectedAt &&
-      s.workerAddress === source.worker &&
-      s.deliverableHash === source.deliverable,
-  );
-  if (matches.length !== 1)
-    throw new Error("Waiting for one indexed submission matching the onchain deliverable");
-  const sub = matches[0];
-  const block = await verify(sub.submitTxHash);
+  return t;
+}
+async function submissions(id: string) {
+  const rows = z.array(subSchema).parse(await json(id + "/submissions"));
+  if (rows.some(row => row.taskId !== id)) throw new Review("Indexed entry belongs to another task");
+  return rows;
+}
+export async function collectBounty(job: Job, requester: Source["requester"], evaluator: Source["evaluator"],
+  count: bigint, verify: (tx: Evidence["submitTx"], worker: Source["worker"], hash: Source["deliverable"]) => Promise<bigint>,
+  rejected: (worker: Source["worker"]) => Promise<boolean>) {
+  const t = await validatedTask(job,requester,evaluator);
+  const rows = (await submissions(job.id)).filter(row => !row.rejectedAt);
+  if (BigInt(rows.length) !== count) throw new Error("Waiting for all active bounty submissions to be indexed");
+  if (new Set(rows.map(row => row.submitTxHash)).size !== rows.length)
+    throw new Review("Duplicate submission transaction in the bounty index");
+  const entries: Evidence[] = [];
+  for (const row of rows) {
+    if (row.workerAddress === requester || row.workerAddress === evaluator || await rejected(row.workerAddress))
+      throw new Review("Ineligible worker in the bounty entry list");
+    const block = await verify(row.submitTxHash,row.workerAddress,row.deliverableHash);
+    entries.push(await readSubmission(job,t,row,{worker:row.workerAddress,requester,evaluator,deliverable:row.deliverableHash},block));
+  }
+  return entries.sort((a,b) => a.submitBlock === b.submitBlock ? a.submitTx.localeCompare(b.submitTx) :
+    BigInt(a.submitBlock) < BigInt(b.submitBlock) ? -1 : 1);
+}
+async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>>, sub: z.infer<typeof subSchema>, source: Source, block: bigint): Promise<Evidence> {
   const raw = await bytes(endpoint(job.id + "/submissions/" + sub.id + "/manifest"), 32000);
   if (keccak256(raw) !== source.deliverable) throw new Review("Manifest differs from Tempo commitment");
   const manifest = textDecoder.decode(raw);

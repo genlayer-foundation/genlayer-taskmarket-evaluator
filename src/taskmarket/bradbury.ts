@@ -15,7 +15,7 @@ import {
   type Address,
   type Hash,
 } from "viem";
-import { address, commitment, Review, rulingSchema, type Job, type Judgment } from "./model.js";
+import { address, commitment, entryEvidence, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { webSources } from "./webSources.js";
 import { bradburyDeployment, createBradburyClient, depositCeiling, juryFeeOptions, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
@@ -29,8 +29,8 @@ const deploymentEvents = parseAbi([
   "event NewTransaction(bytes32 indexed txId,address indexed recipient,address indexed activator)",
 ]);
 export function inputs(job: Job, j: Judgment) {
-  const e = job.evidence!;
-  const milestone = job.agreement.milestones.find((m) => m.id === j.milestone)!;
+  const e = entryEvidence(job, j);
+  const milestone = j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find((m) => m.id === j.milestone)!;
   const metadata = {
     rubric_version: job.agreement.rubricVersion,
     milestone: j.milestone,

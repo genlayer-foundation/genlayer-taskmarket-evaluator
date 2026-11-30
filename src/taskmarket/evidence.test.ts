@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keccak256, sha256, stringToBytes } from "viem";
-import { collectEvidence } from "./evidence.js";
+import { collectBounty, collectEvidence } from "./evidence.js";
 import { discover } from "./inbox.js";
 import { example, fixtureAddress } from "./demo.js";
 import { api, chainId, digest, type Job } from "./model.js";
@@ -32,7 +32,7 @@ const task = {
   hooks: [],
   platformFeeBps: 0,
 };
-function publicData(tamper: "none" | "manifest" | "file" | "terms", description = task.description) {
+function publicData(tamper: "none" | "manifest" | "file" | "terms", description = task.description, mode = "claim") {
   const contents = "A public guide.";
   const file = stringToBytes(contents);
   const item = {
@@ -49,7 +49,7 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms", description 
   const previewUrl = "https://taskmarket." + "a".repeat(32) + ".r2.cloudflarestorage.com/guide";
   const path = "/api/tasks/" + id;
   const responses: Record<string, string> = {
-    [path]: JSON.stringify({ ...task, description: tamper === "terms" ? "different agreement" : description }),
+    [path]: JSON.stringify({ ...task, mode, description: tamper === "terms" ? "different agreement" : description }),
     [path + "/submissions"]: JSON.stringify([
       {
         id: subId,
@@ -72,6 +72,18 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms", description 
   return { source, submitTx, contents };
 }
 describe("public evidence", () => {
+  it("verifies a bounty entry without a claim and waits for the full onchain count", async () => {
+    const bounty = {...agreement, mode:"bounty" as const};
+    const f = publicData("none",taskDescription(bounty),"bounty");
+    const job = {id,agreement:bounty} as Job;
+    const verify = vi.fn().mockResolvedValue(34n), rejected = vi.fn().mockResolvedValue(false);
+    await expect(collectBounty(job,requester,evaluator,2n,verify,rejected)).rejects.toThrow("all active");
+    const [entry] = await collectBounty(job,requester,evaluator,1n,verify,rejected);
+    expect(verify).toHaveBeenCalledWith(f.submitTx,worker,f.source.deliverable);
+    expect(entry.files[0].text).toBe(f.contents);
+    rejected.mockResolvedValue(true);
+    await expect(collectBounty(job,requester,evaluator,1n,verify,rejected)).rejects.toThrow("Ineligible");
+  });
   it("binds the visible headline, rubric and prices to the enrolled agreement", async () => {
     const description = taskDescription(agreement);
     expect(description.split("\n")[0]).toBe("Explain how a requester selects an evaluator at task creation.");

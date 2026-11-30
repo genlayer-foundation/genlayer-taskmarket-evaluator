@@ -6,7 +6,7 @@ import { advance } from "./engine.js";
 import { CaseNotices } from "./notices.js";
 import { example, fixtureAddress, runExample, simulation, type Scenario } from "./demo.js";
 import { Journal, publicJob } from "./store.js";
-import { agreementSchema, digest, type Job } from "./model.js";
+import { agreementSchema, bountyMode, digest, type Job } from "./model.js";
 import { previewLocation } from "./evidence.js";
 import { encodeEventTopics, encodeAbiParameters, parseAbi, zeroHash, type Log } from "viem";
 import { operationId, verifySettlement, verifyRequesterRejection } from "./tempo.js";
@@ -33,6 +33,47 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
+  it.each([[false, false], [true, false], [false, true]])("settles all bounty entries under one prize (reject %s, tie %s)", async (reject, tie) => {
+    const h = harness();
+    const job = h.get();
+    job.agreement.mode = "bounty";
+    db.save(job);
+    Object.assign(h.s.task, {mode:bountyMode, worker:fixtureAddress("0"), deliverable:zeroHash, status:0, expiryTime:10n});
+    h.s.contest = {count:2n,deadline:200000,block:50n};
+    const one = await h.p.collect(job, {requester:fixtureAddress("1"),worker:fixtureAddress("5"),evaluator:h.p.wallet,deliverable:digest("first")}, async () => 1n);
+    const two = {...one, worker:fixtureAddress("2"), submitTx:digest("second"), submissionId:"second", submitBlock:"2"};
+    h.p.collectBounty = vi.fn().mockResolvedValue([one,two]);
+    const simulatedJudge = h.p.judge;
+    h.p.judge = async (j,r,save) => {
+      await simulatedJudge(j,r,save);
+      if (r.result && (reject || !tie && r.entryTx === one.submitTx)) {
+        r.result.score = 30; r.result.verdict = "reject";
+      }
+    };
+    h.s.now = 10000;
+    await h.tick();
+    expect(h.p.collectBounty).not.toHaveBeenCalled();
+    h.s.now++;
+    await h.tick(); await h.tick(); await h.tick();
+    expect(h.get().judgments.every(j => !!j.tx && !j.result)).toBe(true);
+    db.close(); db = new Journal(join(dir,"journal"));
+    for (let n=0; n<4; n++) await h.tick();
+    const decision = h.get().decision!;
+    expect(decision).toMatchObject({verdict:reject ? "reject" : "approve", awardUnits:reject ? "0" : "1000000",
+      worker:reject || tie ? one.worker : two.worker});
+    h.s.now = 300000;
+    await h.tick(); await h.tick();
+    expect(h.get().phase).toBe("settled");
+    expect(h.counts()).toEqual({deployments:2,writes:1,finalizations:1});
+  });
+  it("records an expired bounty cutoff without a jury or payment", async () => {
+    const h = harness(); const job = h.get(); job.agreement.mode = "bounty"; db.save(job);
+    Object.assign(h.s.task,{mode:bountyMode,status:0,expiryTime:1n});
+    h.s.contest = {count:1n,deadline:2000,block:9n}; h.s.now=2001;
+    await h.tick();
+    expect(h.get()).toMatchObject({phase:"window_closed",bountyDeadline:2000,judgments:[]});
+    expect(h.counts()).toEqual({deployments:0,writes:0,finalizations:0});
+  });
   it("publishes the case from enrollment and judges a submission with neither mailbox registered", async () => {
     const h = harness();
     const io = {base: "https://court.example", now: Date.now, publish: vi.fn().mockResolvedValue(undefined),

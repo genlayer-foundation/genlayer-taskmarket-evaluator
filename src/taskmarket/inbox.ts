@@ -55,8 +55,8 @@ export async function discover(
         !t ||
         t.evaluator !== wallet ||
         !requesters.has(t.requester) ||
-        t.mode !== "claim" ||
-        t.status !== "review" ||
+        t.mode !== (offer.mode ?? "claim") ||
+        !(offer.mode === "bounty" ? ["open","pending_approval"].includes(t.status) : t.status === "review") ||
         t.taskVisibility !== "public" ||
         t.submissionVisibility !== "public"
       )

@@ -32,11 +32,22 @@ def serve_cases(bucket, network, socket_path):
                 if not 0 < size <= 512_000:
                     return self.send_error(413)
                 record = json.loads(self.rfile.read(size))
-                if (set(record) != {"id", "network", "phase", "milestones"} or
+                if (set(record) - {"id", "network", "phase", "milestones", "bounty"} or
+                        not {"id", "network", "phase", "milestones"} <= set(record) or
                         record["network"] != network or record["id"] != self.path[1:]):
                     return self.send_error(400)
+                if "bounty" in record:
+                    b = record["bounty"]
+                    if (not isinstance(b, dict) or set(b) - {"deadline", "verdict", "winner", "winningEntry"} or
+                            ("deadline" in b and type(b["deadline"]) is not int) or
+                            ("verdict" in b and b["verdict"] not in ("approve", "reject")) or
+                            ("winningEntry" in b and not re.fullmatch(r"0x[0-9a-f]{64}", b["winningEntry"])) or
+                            ("winner" in b and not re.fullmatch(r"0x[0-9a-f]{40}", b["winner"]))):
+                        return self.send_error(400)
                 for item in record["milestones"]:
-                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains"} or
+                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score"} or
+                            ("entryTx" in item and not re.fullmatch(r"0x[0-9a-f]{64}", item["entryTx"])) or
+                            ("score" in item and (type(item["score"]) is not int or not 0 <= item["score"] <= 100)) or
                             ("bradburyPhase" in item and item["bradburyPhase"] not in (2, 3)) or
                             ("evmTx" in item and not re.fullmatch(r"0x[0-9a-fA-F]{64}", item["evmTx"])) or
                             ("webDomains" in item and not (isinstance(item["webDomains"], list) and
@@ -118,7 +129,7 @@ def receipt_feed(database, chain=42431):
                    AND COALESCE(json_extract(record, '$.agreement.settlementNetwork'), ?) = ?))
         ORDER BY json_extract(record, '$.updated') DESC, id
     """, (chain, journal_chain, chain, network, network))
-    evaluations, unsettled, in_progress = [], [], []
+    evaluations, unsettled, in_progress, closed = [], [], [], []
     for (record,) in rows:
         job = json.loads(record)
         milestones = {m["id"]: m for m in job["agreement"]["milestones"]}
@@ -131,9 +142,23 @@ def receipt_feed(database, chain=42431):
             "rulings": [],
         }
         by_milestone = {j["milestone"]: j for j in judgments}
+        if job["agreement"].get("mode") == "bounty":
+            row["mode"] = "bounty"
+            row["bountyDeadline"] = job.get("bountyDeadline")
+            decision = job.get("decision", {})
+            if decision.get("verdict") == "approve":
+                row["winner"] = decision["worker"]
+                row["winningEntry"] = decision["winningEntry"]
+            if judgments:
+                prize = next(iter(milestones.values()))
+                milestones = {j["milestone"]: prize for j in judgments}
         for key, terms in milestones.items():
             j = by_milestone.get(key, {})
             ruling = {"milestone": key, "rubric": terms["rubric"], "priceUnits": terms["awardUnits"]}
+            if j.get("entryTx"):
+                ruling["entryTx"] = j["entryTx"]
+                if j.get("result"):
+                    ruling["score"] = j["result"]["score"]
             if terms.get("webDomains"):
                 ruling["webDomains"] = terms["webDomains"]
             if j.get("tx"):
@@ -144,7 +169,9 @@ def receipt_feed(database, chain=42431):
                 if j.get("result"):
                     ruling.update(result=j["result"]["verdict"], reason=j["result"]["reasoning"])
             row["rulings"].append(ruling)
-        if not row["rulings"] or not all("result" in ruling for ruling in row["rulings"]):
+        if job["phase"] == "window_closed":
+            closed.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
+        elif not row["rulings"] or not all("result" in ruling for ruling in row["rulings"]):
             in_progress.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
         elif job["phase"] == "settled" and job.get("requesterResolution"):
             receipt = job["requesterResolution"]
@@ -162,14 +189,14 @@ def receipt_feed(database, chain=42431):
                 outcomes = {j["result"]["verdict"] for j in judgments}
                 verdict = "error" if "error" in outcomes else "needs_review" if "needs_review" in outcomes else "finalized"
             unsettled.append(dict(row, updatedAt=job["updated"], verdict=verdict, rewardUnits=job["agreement"]["rewardUnits"]))
-    return {"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": in_progress}
+    return {"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": in_progress, "closed": closed}
 
 
-def publish_receipts(evaluations, bucket, unsettled=(), in_progress=()):
+def publish_receipts(evaluations, bucket, unsettled=(), in_progress=(), closed=()):
     evaluations.sort(key=lambda row: (row["completedAt"], row["network"], row["id"]), reverse=True)
     unsettled = sorted(unsettled, key=lambda row: (row["updatedAt"], row["network"], row["id"]), reverse=True)
     active = sorted(in_progress, key=lambda row: (row["updatedAt"], row["network"], row["id"]), reverse=True)
-    payload = json.dumps({"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": active},
+    payload = json.dumps({"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": active, "closed": sorted(closed, key=lambda r: (r["updatedAt"], r["id"]), reverse=True)},
                          ensure_ascii=False, separators=(",", ":")).encode()
     digest = hashlib.sha256(payload).hexdigest()
     marker = ROOT / "last-published-receipts"
@@ -190,6 +217,9 @@ def approaching_deadline(job, chain):
         return True
     if job["phase"] not in ("tracked", "evaluating", "ready"):
         return False
+    if job.get("agreement", {}).get("mode") == "bounty" and job.get("bountyDeadline"):
+        remaining = job["bountyDeadline"] / 1000 - datetime.datetime.now(datetime.timezone.utc).timestamp()
+        return remaining <= 7200
     api = "https://api.taskmarket.dev" if chain == 4217 else "https://testnet-api-market.daydreams.systems"
     url = api + "/api/tasks/" + job["id"] + "?chainId=" + str(chain)
     request = urllib.request.Request(url, headers={
@@ -235,7 +265,7 @@ def monitor(bucket):
         deployments = [(ROOT, 42431, "journal.sqlite", "", 4732)]
         if os.environ.get("MONITOR_MAINNET") == "1":
             deployments.append((ROOT / "mainnet", 4217, "mainnet.sqlite", "-mainnet", 4733))
-        evaluations, unsettled, in_progress = [], [], []
+        evaluations, unsettled, in_progress, closed = [], [], [], []
         services_healthy = True
         for root, chain, object_name, suffix, port in deployments:
             db = sqlite3.connect((root / "state/taskmarket.sqlite").as_uri() + "?mode=ro", uri=True)
@@ -248,13 +278,14 @@ def monitor(bucket):
                 evaluations.extend(feed["evaluations"])
                 unsettled.extend(feed["unsettled"])
                 in_progress.extend(feed["inProgress"])
+                closed.extend(feed["closed"])
             finally:
                 db.close()
             processes = command("docker", "inspect", "--format", "{{.State.Running}}",
                                 "taskmarket-worker" + suffix, "taskmarket-ledger" + suffix).splitlines()
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/evaluations", timeout=5) as response:
                 services_healthy &= processes == ["true", "true"] and response.status == 200 and worker_has_lock(root)
-        publish_receipts(evaluations, os.environ["RECEIPTS_BUCKET"], unsettled, in_progress)
+        publish_receipts(evaluations, os.environ["RECEIPTS_BUCKET"], unsettled, in_progress, closed)
         healthy = int(services_healthy)
     finally:
         metrics = [{"MetricName": name, "Value": value, "Unit": "Count",

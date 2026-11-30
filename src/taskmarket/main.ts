@@ -12,7 +12,7 @@ import { preparePilot } from "./pilot.js";
 import { advance } from "./engine.js";
 import { bradbury, bradburyPreflight } from "./bradbury.js";
 import * as tempo from "./tempo.js";
-import { collectEvidence } from "./evidence.js";
+import { collectEvidence, taskDetail } from "./evidence.js";
 import { runExample, scenarios } from "./demo.js";
 import { CaseNotices, noticeIO } from "./notices.js";
 import { taskDescription } from "./description.js";
@@ -92,6 +92,23 @@ async function main() {
   let noticeTimer: ReturnType<typeof setInterval> | undefined;
   let notices: CaseNotices | undefined;
   try {
+    if (command === "record-closed-bounty" && args.length === 1) {
+      const id = hash.parse(args[0]);
+      const [s,t,wallet] = await Promise.all([tempo.state(id),taskDetail(id),tempo.wallet(resolve(operatorHome,"evaluator"))]);
+      if (!s.contest || s.task.id !== id || ![0,3].includes(s.task.status) || s.verdict.issued ||
+          !s.contest.count || s.now <= s.contest.deadline || address.parse(s.config.evaluator) !== wallet ||
+          t.evaluator !== wallet || t.mode !== "bounty" || t.taskVisibility !== "public" || t.requester !== address.parse(s.task.requester))
+        throw new Error("Expected a public, assigned bounty with entries and a closed evaluator window");
+      // An archival record cannot enter the signing queue, even if the process stops after insertion.
+      const agreement = {version:"genlayer-taskmarket/v2", mode:"bounty", settlementNetwork, rulingNetwork:"bradbury-testnet",
+        brief:t.description, rubricVersion:"archived-taskmarket-brief", rewardUnits:String(s.task.reward), evaluatorFeeBps:s.config.evaluatorFeeBps,
+        milestones:[{id:"bounty", rubric:t.description, awardUnits:String(s.task.reward - s.task.reward * BigInt(s.config.evaluatorFeeBps) / 10000n)}]};
+      const record = {id, phase:"window_closed", agreement, bountyDeadline:s.contest.deadline, judgments:[], updated:new Date().toISOString()};
+      db.db.prepare("INSERT OR IGNORE INTO jobs VALUES (?,?)").run(id,JSON.stringify(record));
+      if (db.get(id)?.phase !== "window_closed") throw new Error("Existing enrollment retained");
+      console.log("Recorded closed evaluator window", id, new Date(s.contest.deadline).toISOString());
+      return;
+    }
     if (command === "track" && args.length === 2) {
       const id = hash.parse(args[0]);
       const schema = db.get(id) ? agreementSchema : newAgreementSchema;
@@ -126,7 +143,7 @@ async function main() {
     }
     if (!["work", "once", "pilot"].includes(command))
       throw new Error(
-        "Usage: serve | demo | preflight | prepare-signer | describe BRIEF.json | track TASK_ID BRIEF.json | show TASK_ID | record-requester-rejection TASK_ID TIMEOUT_TX REJECTION_TX | pilot | work | once",
+        "Usage: serve | demo | preflight | prepare-signer | record-closed-bounty TASK_ID | describe BRIEF.json | track TASK_ID BRIEF.json | show TASK_ID | record-requester-rejection TASK_ID TIMEOUT_TX REJECTION_TX | pilot | work | once",
       );
     db.takeWorkerLock();
     await tempo.preflight();

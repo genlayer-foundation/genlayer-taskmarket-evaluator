@@ -55,7 +55,9 @@ function validRecord(row, group) {
         row.settlementKind !== "refund" || !units.test(row.workerFeeUnits) || !transaction.test(row.timeoutTx))) return false;
     if (!transaction.test(row.settlementTx) || !["payment","refund"].includes(row.settlementKind) || !units.test(row.amountUnits)) return false;
   } else if (row.settlementTx || !units.test(row.rewardUnits)) return false;
-  if (active) {
+  if (group === "closed") {
+    if (row.phase !== "window_closed" || row.mode !== "bounty") return false;
+  } else if (active) {
     if (!["tracked","evaluating","review","disputed","appealing","ready"].includes(row.phase)) return false;
   } else {
     const outcomes = ["approve","partial","reject"];
@@ -66,14 +68,14 @@ function validRecord(row, group) {
   return Array.isArray(row.rulings) && row.rulings.length > 0 && row.rulings.every(m => {
     if (!m || typeof m.milestone !== "string" || typeof m.rubric !== "string" || !units.test(m.priceUnits)) return false;
     if (m.webDomains !== undefined && !(Array.isArray(m.webDomains) && m.webDomains.every(h => typeof h === "string"))) return false;
-    if (active && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
+    if ((active || group === "closed") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
     return transaction.test(m.tx) && typeof m.reason === "string" && ["approve","reject","needs_review","error"].includes(m.result);
   });
 }
 
 function milestones(row, snapshot) {
   return row.rulings.map(r => {
-    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : (snapshot?.phase ?? row.phase) === "tracked" ? "Awaiting submission" : "Awaiting jury"};
+    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : (snapshot?.phase ?? row.phase) === "tracked" ? (row.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission") : row.phase === "window_closed" ? "Evaluator deadline passed" : "Awaiting jury"};
     if (r.result) return {...base, status: "Finalized", result: {verdict: r.result, reasoning: r.reason}};
     const m = snapshot?.milestones.find(item => item.milestone === r.milestone);
     if (!m || !transaction.test(m.tx) || (r.tx && m.tx !== r.tx)) return base;
@@ -89,14 +91,16 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   const timestamp = row.completedAt || row.updatedAt;
   const time = element("time", date.format(new Date(timestamp)));
   time.dateTime = timestamp;
-  meta.append(element("strong", inProgress ? "Case in progress" : "Final jury decision"), element("span", network.label), time);
+  meta.append(element("strong", stage === "window_closed" ? "Closed without a payment verdict" : inProgress ? "Case in progress" : "Final jury decision"), element("span", network.label), time);
   const headline = row.brief.length <= 160 ? row.brief : row.brief.match(/^.{1,157}?[.!?](?=\s)/s)?.[0] ||
     row.brief.slice(0,157).replace(/\s+\S*$/, "") + "…";
   const decision = stage === "provisional" && ms.length === 1 ? milestoneLabel(ms[0]) : juryLabels[stage];
   card.append(meta, element("h2", decision), element("p", headline, "case-brief"));
-  if (stage === "enrolled" || stage === "submitted") {
+  if (stage === "enrolled" || stage === "submitted" || stage === "entries_open") {
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
+  if (row.winner) card.append(element("p", "Winning worker · " + row.winner));
+  if (row.bountyDeadline) card.append(element("p", "Taskmarket evaluator deadline · " + new Date(row.bountyDeadline).toUTCString()));
   if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));
   const reasoning = element("div", undefined, "reasons");
   for (const m of ms) {
@@ -108,7 +112,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   const links = element("div", undefined, "case-links");
   const permalink = "/explorer?case=" + row.id + "&network=" + row.network;
   links.append(link("Link to this case", permalink));
-  if (inProgress || live.has(key)) links.append(link("Follow live jury record", "/case?network=" + row.network + "&task=" + row.id));
+  if (inProgress || row.mode === "bounty" || live.has(key)) links.append(link("Follow live jury record", "/case?network=" + row.network + "&task=" + row.id));
   if (ms.length === 1)
     for (const receipt of rulingLinks(ms[0])) links.append(link(receipt.label, receipt.url));
   const detail = element("details");
@@ -120,9 +124,13 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
     const m = ms[i], item = element("li");
     item.append(element("h3", r.milestone + " · " + milestoneLabel(m)), element("p", r.rubric),
       element("p", evidenceLabel(r.webDomains)),
-      element("p", "Agreed price " + money(r.priceUnits, network.token)));
+      element("p", (row.mode === "bounty" ? "Contest prize " : "Agreed price ") + money(r.priceUnits, network.token)));
     if (ms.length > 1)
       for (const receipt of rulingLinks(m)) item.append(link(receipt.label, receipt.url));
+    if (transaction.test(r.entryTx)) {
+      item.append(link(r.entryTx === row.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry", network.tx + r.entryTx));
+      if (Number.isInteger(r.score)) item.append(element("p","Final jury score · " + r.score + "/100"));
+    }
     items.append(item);
   });
   detail.append(items, link("Task on Taskmarket", network.task + row.id));
@@ -156,7 +164,7 @@ function render() {
   for (const row of cases.filter(withinScope)) {
     const snapshot = row.active && live.get(caseKey(row));
     const ms = milestones(row, snapshot || undefined);
-    const final = row.verdict && row.verdict !== "finalized" ? row.verdict : finalOutcome(ms);
+    const final = row.mode === "bounty" ? row.verdict || snapshot?.bounty?.verdict : row.verdict && row.verdict !== "finalized" ? row.verdict : finalOutcome(ms);
     const stage = final || juryStage(snapshot?.phase || row.phase, ms);
     const inProgress = row.active && !final;
     if (!decision || decision === stage || (decision === "in_progress" && inProgress))
@@ -189,7 +197,7 @@ async function readIndex() {
   const feed = await response.json();
   if (feed.version !== 1) throw Error();
   const rows = [];
-  for (const group of ["evaluations","unsettled","inProgress"]) {
+  for (const group of ["evaluations","unsettled","inProgress","closed"]) {
     const entries = feed[group] === undefined && group !== "evaluations" ? [] : feed[group];
     if (!Array.isArray(entries) || !entries.every(row => validRecord(row, group))) throw Error();
     rows.push(...entries.map(row => ({...row, active: group === "inProgress"})));

@@ -1,0 +1,17 @@
+{
+  "version": "genlayer-taskmarket/v2",
+  "mode": "bounty",
+  "settlementNetwork": "tempo-testnet",
+  "rulingNetwork": "bradbury-testnet",
+  "brief": "Internet Court testnet trial: reconcile a delivery count. A warehouse received 12 crates and returned 5. Submit one sentence giving the number of crates retained and showing the subtraction. This is a public two-entry demonstration using pilot submissions and test OUSD.",
+  "rubricVersion": "crate-count-v1",
+  "rewardUnits": "1000000",
+  "evaluatorFeeBps": 0,
+  "milestones": [
+    {
+      "id": "reconciliation",
+      "rubric": "Pass a single sentence that says the warehouse retained seven crates and explicitly shows or describes subtracting five from twelve. Fail any answer with an incorrect count or missing subtraction.",
+      "awardUnits": "1000000"
+    }
+  ]
+}

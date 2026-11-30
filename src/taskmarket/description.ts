@@ -15,6 +15,7 @@ export function taskDescription(agreement: Agreement): string {
   return [
     title,
     body,
+    ...(agreement.mode === "bounty" ? ["Bounty rules: one prize. After entries close, the highest-scoring passing entry wins. Ties go to the earliest submission block, then the lowest transaction hash. If none pass, the buyer receives a refund."] : []),
     ...agreement.milestones.map((m) => [
       `Milestone · ${m.id} · ${amount(m.awardUnits)}\n${m.rubric}`,
       ...(m.webDomains ? [`Web evidence: cite 1–3 public HTTPS pages from ${m.webDomains.join(", ")} in this rubric or your submission. Each judge reads up to 6,000 characters per page. ${binary ? "Missing required citations fail the milestone. A retrieval failure pauses settlement." : "Missing or unreadable sources require review."}`] : []),

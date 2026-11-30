@@ -51,6 +51,24 @@ class PublicReceiptsTest(unittest.TestCase):
         for private in ("private-signed-bytes", "internal-error", "submission.md"):
             self.assertNotIn(private, json.dumps(feed))
 
+    def test_bounty_rulings_identify_each_entry_and_a_missed_cutoff_has_no_verdict(self):
+        self.job["agreement"]["mode"] = "bounty"
+        prize = self.job["judgments"][0]
+        entries = [dict(prize, milestone="Entry " + str(i), entryTx="0x" + str(i)*64) for i in (1,2)]
+        self.job["judgments"] = entries
+        self.job["decision"]["winningEntry"] = entries[1]["entryTx"]
+        self.save("demo-bounty", self.job)
+        row = host.receipt_feed(self.db)["evaluations"][0]
+        self.assertEqual(row["winningEntry"], row["rulings"][1]["entryTx"])
+        self.assertEqual([r["milestone"] for r in row["rulings"]], ["Entry 1","Entry 2"])
+        self.job.update(phase="window_closed",judgments=[],bountyDeadline=1900000000000)
+        self.job.pop("decision")
+        self.db.execute("DELETE FROM jobs WHERE id=?", ("demo-bounty",))
+        self.save("demo-bounty", self.job)
+        feed = host.receipt_feed(self.db)
+        self.assertEqual(feed["closed"][0]["phase"],"window_closed")
+        self.assertFalse(feed["inProgress"] or feed["evaluations"])
+
     def test_retries_upload_then_publishes_only_when_records_change(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(host, "ROOT", Path(directory)), \
                 patch.object(host, "command") as upload:

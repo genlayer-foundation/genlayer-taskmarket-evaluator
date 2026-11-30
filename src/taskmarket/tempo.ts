@@ -18,6 +18,7 @@ import {
 import { z } from "zod";
 import {
   address,
+  bountyMode,
   chainId,
   cliNetwork,
   mainnet,
@@ -38,6 +39,9 @@ const abi = parseAbi([
   "function minAppealWindowSecs() view returns (uint32)",
   "function diamondVersion() view returns (uint256)",
   "function facetAddress(bytes4) view returns (address)",
+  "function getTaskClock(bytes32) view returns ((uint64 deliveredAt,uint64 decisionStartAt,uint8 revisionsUsed,uint64 revisionDueAt))",
+  "function taskActiveSubmissionCount(bytes32) view returns (uint256)",
+  "function taskRejectedWorkers(bytes32,address) view returns (bool)",
   "function getTask(bytes32) view returns ((bytes32 id,address requester,address worker,uint8 status,bytes4 mode,uint256 reward,uint256 expiryTime,uint256 stakeAmount,uint16 feeBps,bytes32 deliverable,uint8 rating,address hookContract,bool stakeRequired,uint16 stakeBps))",
   "function getTaskEvaluatorConfig(bytes32) view returns ((address evaluator,uint256 evaluatorStake,uint16 evaluatorFeeBps,uint32 evaluationWindow,uint32 appealWindow,address disputeResolver))",
   "function getTaskHooksV2(bytes32) view returns ((address hook,uint32 capabilities,uint16 minDiamondVersion,bool transforming,bytes32 configHash,bytes32 codehash,uint32 callRoles)[])",
@@ -120,13 +124,26 @@ export async function state(id: Hash) {
     client.readContract({ ...ctx, functionName: "getTaskVerdict" }),
     client.readContract({ ...ctx, functionName: "getTaskHooksV2" }),
   ]);
+  let contest: {count: bigint; deadline: number; block: bigint} | undefined;
+  if (task.mode === bountyMode) {
+    const [clock,count] = await Promise.all([
+      client.readContract({...ctx,functionName:"getTaskClock"}),
+      client.readContract({...ctx,functionName:"taskActiveSubmissionCount"}),
+    ]);
+    const start = clock.decisionStartAt > task.expiryTime ? clock.decisionStartAt : task.expiryTime;
+    contest = {count, deadline:Number(start + BigInt(config.evaluationWindow)) * 1000, block:block.number};
+  }
   return {
+    ...(contest && {contest}),
     task,
     config,
     verdict,
     transformingHook: hooks.some((h) => h.transforming),
     now: Number(block.timestamp) * 1000,
   };
+}
+export function rejectedWorker(id: Hash, worker: Address, blockNumber: bigint) {
+  return client.readContract({...at, functionName:"taskRejectedWorkers", args:[id,worker], blockNumber});
 }
 export type MarketState = Awaited<ReturnType<typeof state>>;
 export function matches(d: Decision, v: MarketState["verdict"]) {

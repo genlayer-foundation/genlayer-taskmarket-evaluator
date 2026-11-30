@@ -16,7 +16,7 @@ export const juryLabels = {
   approve: "Approved", reject: "Rejected", partial: "Partial award", needs_review: "Payment decision withheld",
   error: "Evaluation failed", finalized: "Jury rulings finalized", enrolled: "Awaiting submission",
   submitted: "Awaiting jury", judging: "Jury deliberating", provisional: "Provisional decision", appeal: "Appeal in progress",
-  expired: "Task expired", cancelled: "Task cancelled", paused: "Evaluation paused", finalizing: "Finalizing evaluation",
+  entries_open: "Awaiting close of entries", window_closed: "Evaluator deadline passed", expired: "Task expired", cancelled: "Task cancelled", paused: "Evaluation paused", finalizing: "Finalizing evaluation",
 };
 
 export function evidenceLabel(domains) {
@@ -36,6 +36,8 @@ export function milestoneLabel(m) {
 }
 
 export function juryStage(phase, milestones) {
+  if (phase === "window_closed") return "window_closed";
+  if (phase === "tracked" && milestones.some(m => m.status === "Awaiting close of entries")) return "entries_open";
   if (milestones.some(m => m.status?.startsWith("Appeal "))) return "appeal";
   if (milestones.some(m => m.status === "Accepted" && m.decision)) return "provisional";
   if (phase === "expired" || phase === "cancelled") return phase;

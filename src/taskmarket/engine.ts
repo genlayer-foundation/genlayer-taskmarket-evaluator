@@ -1,5 +1,5 @@
 import { zeroHash, zeroAddress, type Address } from "viem";
-import { claimMode, address, decide, Review, type Job, type Judgment } from "./model.js";
+import { claimMode, bountyMode, address, decide, Review, type Job, type Judgment } from "./model.js";
 import type { MarketState } from "./tempo.js";
 import * as tempo from "./tempo.js";
 import * as evidence from "./evidence.js";
@@ -9,6 +9,8 @@ export type Ports = {
   state: typeof tempo.state;
   deadlineFromTransaction: typeof tempo.deadlineFromTransaction;
   collect: typeof evidence.collectEvidence;
+  collectBounty?: typeof evidence.collectBounty;
+  rejectedWorker?: typeof tempo.rejectedWorker;
   submissionBlock: typeof tempo.submissionBlock;
   judge: (job: Job, j: Judgment, save: () => void) => Promise<void>;
   casePublished?: (job: Job) => boolean;
@@ -20,10 +22,11 @@ export type Ports = {
 function assertTerms(job: Job, s: MarketState, wallet: Address) {
   if (
     s.task.id !== job.id ||
-    s.task.mode !== claimMode ||
+    s.task.mode !== (job.agreement.mode === "bounty" ? bountyMode : claimMode) ||
     s.task.reward !== BigInt(job.agreement.rewardUnits) ||
     s.config.evaluatorFeeBps !== job.agreement.evaluatorFeeBps ||
     s.config.evaluator.toLowerCase() !== wallet ||
+    s.task.requester.toLowerCase() === wallet ||
     s.task.feeBps !== 0 ||
     s.task.stakeRequired ||
     s.task.stakeAmount !== 0n ||
@@ -33,7 +36,7 @@ function assertTerms(job: Job, s: MarketState, wallet: Address) {
     throw new Review("Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms");
 }
 export async function advance(job: Job, p: Ports, persist: () => void) {
-  if (["settled", "disputed", "expired", "cancelled"].includes(job.phase)) return;
+  if (["settled", "disputed", "expired", "cancelled", "window_closed"].includes(job.phase)) return;
   const held = job.phase === "review";
   const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
   if (held && !beforeEvaluation) return;
@@ -46,7 +49,7 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
     if (s.task.id === zeroHash) return;
     // Closing an unsubmitted task releases escrow. Its remaining reward can legitimately be zero.
     if ((job.phase === "tracked" || held) && beforeEvaluation && s.task.id === job.id &&
-        s.task.mode === claimMode && s.config.evaluator.toLowerCase() === p.wallet &&
+        s.task.mode === (job.agreement.mode === "bounty" ? bountyMode : claimMode) && s.config.evaluator.toLowerCase() === p.wallet &&
         !s.verdict.issued && s.task.deliverable === zeroHash && [5, 6].includes(s.task.status)) {
       job.phase = s.task.status === 5 ? "expired" : "cancelled";
       save();
@@ -84,42 +87,77 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
       return;
     }
     assertTerms(job, s, p.wallet);
-    if (s.task.status !== 7) {
-      if (job.evidence || ![0, 1].includes(s.task.status))
-        throw new Review("Task left the expected review lifecycle");
-      return;
+    if (job.agreement.mode === "bounty") {
+      const contest = s.contest;
+      if (!contest || ![0,3].includes(s.task.status)) throw new Review("Bounty is outside its evaluation lifecycle");
+      if (job.bountyDeadline !== contest.deadline) {
+        job.bountyDeadline = contest.deadline;
+        save();
+      }
+      if (s.now > contest.deadline) {
+        const signed = job.judgments.find(j => j.signed && !j.tx);
+        if (signed) { await p.judge(job,signed,save); save(); return; }
+        job.phase = "window_closed";
+        save();
+        return;
+      }
+      // At the expiry second submissions are still legal. Freeze only after the close.
+      if (s.now <= Number(s.task.expiryTime) * 1000 || contest.count === 0n) return;
+      if (!job.bountyEntries) {
+        const collect = p.collectBounty ?? evidence.collectBounty;
+        const entries = await collect(job,address.parse(s.task.requester),p.wallet,contest.count,
+          (tx,worker,hash) => p.submissionBlock(tx,job.id,worker,hash),
+          worker => (p.rejectedWorker ?? tempo.rejectedWorker)(job.id,worker,contest.block));
+        if (!entries.length || BigInt(entries.length) !== contest.count) throw new Error("Incomplete bounty entry set");
+        job.bountyEntries = entries;
+        job.evidence = entries[0];
+        job.judgments = entries.map((e,i) => ({milestone:"Entry " + (i+1) + " · " + e.worker, entryTx:e.submitTx}));
+        job.phase = "evaluating";
+        save();
+        return; // Recheck the chain after loading the files, before starting a jury.
+      }
+      if (BigInt(job.bountyEntries.length) !== contest.count)
+        throw new Review("The active bounty entry set changed during evaluation");
+    } else {
+      if (s.task.status !== 7) {
+        if (job.evidence || ![0, 1].includes(s.task.status))
+          throw new Review("Task left the expected review lifecycle");
+        if (job.message) save();
+        return;
+      }
+      const source = {
+        worker: address.parse(s.task.worker),
+        requester: address.parse(s.task.requester),
+        evaluator: p.wallet,
+        deliverable: s.task.deliverable,
+      };
+      if (
+        source.worker === zeroAddress ||
+        source.worker === source.requester ||
+        source.worker === source.evaluator ||
+        source.requester === source.evaluator
+      )
+        throw new Review("Expected distinct requester, evaluator and assigned worker");
+      if (!job.evidence) {
+        job.evidence = await p.collect(job, source, (tx) =>
+          p.submissionBlock(tx, job.id, source.worker, source.deliverable),
+        );
+        job.judgments = job.agreement.milestones.map((m) => ({ milestone: m.id }));
+        job.phase = "evaluating";
+        save();
+      }
+      if (
+        job.evidence.worker !== source.worker ||
+        job.evidence.deliverable !== source.deliverable ||
+        job.evidence.requester !== source.requester
+      )
+        throw new Review("Assignment or deliverable changed after evaluation started");
+      // Revision 31 starts the review at the submission block. The API can lag the contract status.
+      if ((await p.deadlineFromTransaction(job.evidence.submitTx, s.config.evaluationWindow)) < s.now)
+        throw new Review("Evaluation deadline passed");
     }
-    const source = {
-      worker: address.parse(s.task.worker),
-      requester: address.parse(s.task.requester),
-      evaluator: p.wallet,
-      deliverable: s.task.deliverable,
-    };
-    if (
-      source.worker === zeroAddress ||
-      source.worker === source.requester ||
-      source.worker === source.evaluator ||
-      source.requester === source.evaluator
-    )
-      throw new Review("Expected distinct requester, evaluator and assigned worker");
-    if (!job.evidence) {
-      job.evidence = await p.collect(job, source, (tx) =>
-        p.submissionBlock(tx, job.id, source.worker, source.deliverable),
-      );
-      job.judgments = job.agreement.milestones.map((m) => ({ milestone: m.id }));
-      job.phase = "evaluating";
-      save();
-    }
-    if (
-      job.evidence.worker !== source.worker ||
-      job.evidence.deliverable !== source.deliverable ||
-      job.evidence.requester !== source.requester
-    )
-      throw new Review("Assignment or deliverable changed after evaluation started");
-    // Revision 31 starts the review at the submission block. The API can lag the contract status.
-    if ((await p.deadlineFromTransaction(job.evidence.submitTx, s.config.evaluationWindow)) < s.now)
-      throw new Review("Evaluation deadline passed");
-    const j = job.judgments.find((x) => !x.result);
+    const j = (job.bountyEntries && (job.judgments.find(x => x.signed && !x.tx) ??
+      job.judgments.find(x => !x.tx && !x.result))) || job.judgments.find(x => !x.result);
     if (j) {
       if (!j.signed && !j.tx && !j.evmTx && p.casePublished && !p.casePublished(job)) return;
       await p.judge(job, j, save);

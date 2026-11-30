@@ -3,6 +3,7 @@ import { z } from "zod";
 import { webDomains, webSources } from "./webSources.js";
 
 export const claimMode = keccak256(stringToHex("TMP.mode.claim")).slice(0, 10) as Hash;
+export const bountyMode = keccak256(stringToHex("TMP.mode.bounty")).slice(0, 10) as Hash;
 export const settlementNetwork = z.enum(["tempo-testnet", "tempo-mainnet"]).parse(
   process.env.TASKMARKET_SETTLEMENT_NETWORK ?? "tempo-testnet",
 );
@@ -30,6 +31,7 @@ export const agreementSchema = z
     version: z.enum(["genlayer-taskmarket/v1", "genlayer-taskmarket/v2"]),
     settlementNetwork: z.enum(["tempo-mainnet", "tempo-testnet"]).optional(),
     rulingNetwork: z.literal("bradbury-testnet").optional(),
+    mode: z.literal("bounty").optional(),
     brief: z.string().trim().min(1).max(12000),
     rubricVersion: z.string().min(1).max(80),
     rewardUnits: units,
@@ -63,6 +65,8 @@ export const agreementSchema = z
         code: "custom",
         message: "Mainnet pilot terms must name Tempo mainnet, Bradbury testnet rulings and a zero evaluator fee",
       });
+    if (a.mode === "bounty" && (a.version !== "genlayer-taskmarket/v2" || a.milestones.length !== 1))
+      ctx.addIssue({ code: "custom", message: "A winner-take-all bounty requires one v2 prize rubric" });
     const reward = BigInt(a.rewardUnits);
     const available = reward - (reward * BigInt(a.evaluatorFeeBps)) / 10000n;
     if (a.milestones.reduce((n, m) => n + BigInt(m.awardUnits), 0n) !== available)
@@ -108,6 +112,7 @@ export type Evidence = {
 };
 export type Judgment = {
   milestone: string;
+  entryTx?: Hash;
   bradburyPhase?: 3;
   signed?: Hash;
   evmTx?: Hash;
@@ -122,6 +127,7 @@ export type Decision = {
   awardUnits: string;
   worker: Address;
   evidenceHash: Hash;
+  winningEntry?: Hash;
 };
 export type Settlement = {
   tx: Hash;
@@ -141,8 +147,10 @@ export type Job = {
   id: Hash;
   scenario?: string;
   agreement: Agreement;
-  phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled";
+  phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled" | "window_closed";
   evidence?: Evidence;
+  bountyEntries?: Evidence[];
+  bountyDeadline?: number;
   judgments: Judgment[];
   decision?: Decision;
   evaluateTx?: Hash;
@@ -155,7 +163,29 @@ export type Job = {
   verdictCursor?: string;
 };
 export class Review extends Error {}
+export function entryEvidence(job: Job, j: Judgment) {
+  const e = j.entryTx ? job.bountyEntries?.find(entry => entry.submitTx === j.entryTx) : job.evidence;
+  if (!e) throw new Review("Missing evidence for this jury ruling");
+  return e;
+}
 export function decide(job: Job): Decision {
+  if (job.agreement.mode !== "bounty") return decideMilestones(job);
+  const entries = job.bountyEntries;
+  if (!entries?.length || entries.length !== job.judgments.length ||
+      new Set(entries.map(e => e.submitTx)).size !== entries.length)
+    throw new Review("Incomplete bounty entry judgments");
+  const prize = job.agreement.milestones[0];
+  const decisions = entries.map((e, i) => {
+    const j = job.judgments[i];
+    if (j.entryTx !== e.submitTx) throw new Review("Bounty ruling belongs to a different entry");
+    return decideMilestones({...job, evidence:e, judgments:[{...j, milestone:prize.id}]});
+  });
+  // Entries are frozen in chain order. Retain the earliest entry on equal scores.
+  const best = decisions.reduce((a,b) => b.score > a.score ? b : a);
+  return {...best, ...(best.verdict === "approve" && {winningEntry: entries[decisions.indexOf(best)].submitTx}),
+    evidenceHash:commitment({policy:"highest-passing-score/v1", decisions})};
+}
+function decideMilestones(job: Job): Decision {
   const { agreement, judgments, evidence } = job;
   if (!evidence || evidence.worker === zeroAddress || judgments.length !== agreement.milestones.length)
     throw new Review("Incomplete evidence or judgments");

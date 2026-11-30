@@ -8,15 +8,23 @@ function el(tag, text) { const node = document.createElement(tag); node.textCont
 function link(label, url) { const a = el("a", label); a.href = url; a.className = "text-link"; return a; }
 let last = "", stopped = false, connected = false;
 function render(data) {
-  const outcome = finalOutcome(data.milestones);
+  const outcome = data.bounty ? data.bounty.verdict : finalOutcome(data.milestones);
   statusLine.textContent = outcome ? "Final jury decision · " + juryLabels[outcome] : juryLabels[juryStage(data.phase, data.milestones)];
   const content = JSON.stringify(data);
   if (content === last) return;
   last = content;
   list.replaceChildren();
+  if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
+  if (data.bounty?.winner) list.append(el("p","Winning worker · " + data.bounty.winner));
+  if (data.phase === "window_closed") list.append(el("p","Taskmarket’s deadline to issue a payment verdict passed. The original escrow has no Internet Court payment decision."));
   for (const m of data.milestones) {
     const card = el("article", ""); card.className = "live-milestone";
     card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",evidenceLabel(m.webDomains)));
+    if (validId(m.entryTx)) {
+      card.append(link(m.entryTx === data.bounty?.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry",
+        (network === "tempo-mainnet" ? "https://explore.tempo.xyz/tx/" : "https://explore.testnet.tempo.xyz/tx/") + m.entryTx));
+      if (Number.isInteger(m.score)) card.append(el("p","Final jury score · " + m.score + "/100"));
+    }
     if (m.result && (m.status === "Finalized" || (m.status === "Accepted" && m.decision)))
       card.append(el("h3","Jury reasoning"),el("p",m.result.reasoning));
     if (validId(m.tx)) {
@@ -59,7 +67,7 @@ async function refresh() {
     const data = await response.json();
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
-    stopped = ["settled","disputed","review","expired","cancelled"].includes(data.phase) && data.milestones.every(m => !m.tx || ["Finalized","Canceled"].includes(m.status));
+    stopped = ["settled","disputed","review","expired","cancelled","window_closed"].includes(data.phase) && data.milestones.every(m => !m.tx || ["Finalized","Canceled"].includes(m.status));
   } catch {
     connected = false;
     statusLine.textContent = last ? "Live updates interrupted. Check the linked Bradbury transaction for the current decision." : "Case data unavailable. Retrying…";
