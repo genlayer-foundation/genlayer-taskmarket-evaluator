@@ -1,7 +1,8 @@
-import {verifyPublicProject} from "./projects.js";
+import {verifyPublicProjectScope} from "./projects.js";
 import type {Address, Hash} from "viem";
 import {taskDetail} from "./evidence.js";
-import {address, bountyMode, claimMode, digest, hash, Review} from "./model.js";
+import {address, digest, hash, Review} from "./model.js";
+import {checkSettings, UnsupportedPosting} from "./eligibility.js";
 import {postedTerms} from "./postedTerms.js";
 import type {Journal} from "./store.js";
 import {assignedTasks, finalizedHeight, state} from "./tempo.js";
@@ -9,12 +10,25 @@ import {assignedTasks, finalizedHeight, state} from "./tempo.js";
 const blockRange = 100_000n;
 const ports = {assignedTasks, finalizedHeight, state, taskDetail, now:Date.now};
 
+// Only this subtype can enter the public projection after independent visibility and identity checks.
+class PublicPostingIssue extends UnsupportedPosting {}
+
 export class Assignments {
   constructor(private journal: Journal, private wallet: Address, private io = ports) {
     journal.db.exec(`
       CREATE TABLE IF NOT EXISTS assignment_scans (wallet TEXT PRIMARY KEY, first_block INTEGER NOT NULL, next_block INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS assignment_queue (wallet TEXT NOT NULL, task TEXT NOT NULL, retry_at INTEGER NOT NULL DEFAULT 0,
-        reason TEXT, PRIMARY KEY(wallet,task));`);
+        reason TEXT, PRIMARY KEY(wallet,task));
+      CREATE TABLE IF NOT EXISTS assignment_public_issues (task TEXT PRIMARY KEY, code TEXT NOT NULL, checked_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS assignment_migrations (wallet TEXT, name TEXT, PRIMARY KEY(wallet,name));`);
+    const db = journal.db;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const migration = db.prepare("INSERT OR IGNORE INTO assignment_migrations VALUES(?,?)").run(wallet,"public-eligibility-v1");
+      // Reassess older held postings under the new rules through the normal bounded queue.
+      if (migration.changes) db.prepare("UPDATE assignment_queue SET retry_at=0 WHERE wallet=? AND retry_at>0").run(wallet);
+      db.exec("COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
   }
 
   private async range(from: bigint, to: bigint, historical: boolean) {
@@ -47,18 +61,25 @@ export class Assignments {
     const s = await this.io.state(id);
     if (s.task.id !== id) throw new Error("Waiting for the assigned task on Tempo");
     if (address.parse(s.config.evaluator) !== this.wallet || s.verdict.issued || [4,5,6,8,9].includes(s.task.status)) return;
-    const mode = s.task.mode === bountyMode ? "bounty" : s.task.mode === claimMode ? "claim" : undefined;
-    if (!mode || s.task.stakeRequired || s.task.stakeAmount || s.config.evaluatorStake || s.task.feeBps ||
-        s.config.evaluatorFeeBps || s.transformingHook || address.parse(s.task.requester) === this.wallet)
-      throw new Review("Outside the public, zero-fee, unstaked claim and bounty service terms");
-    const t = await this.io.taskDetail(id);
-    if (t.evaluator !== this.wallet || t.requester !== address.parse(s.task.requester) || t.mode !== mode)
+    const t = await this.io.taskDetail(id); // Anonymous API verifies the chain and task ID.
+    if (t.evaluator !== this.wallet || t.requester !== address.parse(s.task.requester) ||
+        digest("TMP.mode." + t.mode).slice(0, 10) !== s.task.mode)
       throw new Error("Waiting for the public assignment to match Tempo");
-    if (t.taskVisibility !== "public" || t.submissionVisibility !== "public" || t.platformFeeBps !== 0 || t.hasAccessPassword)
-      throw new Review("Only tasks with public briefs and public submissions can be published");
-    const project = await verifyPublicProject(t,s.project);
-    const agreement = postedTerms({mode,description:t.description,reward:s.task.reward,feeBps:s.config.evaluatorFeeBps});
-    this.journal.track(id,agreement,digest(t.description),project);
+    if (t.taskVisibility !== "public" || t.hasAccessPassword ||
+        !["public","reveal_all","winner_only","never"].includes(t.submissionVisibility))
+      throw new Review("Assignment visibility does not permit publication");
+    const project = await verifyPublicProjectScope(t,s.project);
+    try {
+      if (t.submissionVisibility !== "public") throw new UnsupportedPosting("submissions");
+      checkSettings({mode:t.mode, publicEvidence:true, staked:Boolean(s.task.stakeRequired || s.task.stakeAmount || s.config.evaluatorStake),
+        hasFees:Boolean(s.task.feeBps || s.config.evaluatorFeeBps || t.platformFeeBps),
+        transformingHook:s.transformingHook, selfAssigned:t.requester === this.wallet});
+      const agreement = postedTerms({mode:t.mode,description:t.description,reward:s.task.reward,feeBps:s.config.evaluatorFeeBps});
+      this.journal.track(id,agreement,digest(t.description),project);
+    } catch (error) {
+      if (error instanceof UnsupportedPosting && t.hasAccessPassword === false) throw new PublicPostingIssue(error.code);
+      throw error;
+    }
   }
 
   async tick() {
@@ -71,11 +92,16 @@ export class Assignments {
       const id = hash.parse(row.task);
       try {
         await this.enroll(id);
+        db.prepare("DELETE FROM assignment_public_issues WHERE task=?").run(id);
         db.prepare("DELETE FROM assignment_queue WHERE wallet=? AND task=?").run(this.wallet,id);
       } catch (error) {
+        if (error instanceof PublicPostingIssue)
+          db.prepare("INSERT INTO assignment_public_issues VALUES(?,?,?) ON CONFLICT(task) DO UPDATE SET code=excluded.code,checked_at=excluded.checked_at")
+            .run(id,error.code,this.io.now());
+        else db.prepare("DELETE FROM assignment_public_issues WHERE task=?").run(id);
         const reason = error instanceof Error ? error.message.slice(0,250) : "Assignment lookup unavailable";
         db.prepare("UPDATE assignment_queue SET retry_at=?,reason=? WHERE wallet=? AND task=?")
-          .run(this.io.now()+(error instanceof Review ? 3_600_000 : 30_000),reason,this.wallet,id);
+          .run(this.io.now()+(error instanceof PublicPostingIssue ? 300_000 : error instanceof Review ? 3_600_000 : 30_000),reason,this.wallet,id);
       }
     }
   }

@@ -116,6 +116,29 @@ def backup(database, bucket, root, filename_in_bucket):
         marker.write_text(digest)
 
 
+# The worker writes only assignment IDs and fixed codes after verifying public visibility.
+# Revalidate the projection here so arbitrary queue errors can never reach the site.
+PUBLIC_POSTING_CODES = {"submissions", "mode", "stake", "fees", "hook", "requester", "reward", "brief", "web", "milestones", "total", "agreement"}
+
+
+def public_posting_issues(database, chain, network):
+    if database.execute("PRAGMA application_id").fetchone()[0] != chain or not database.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='assignment_public_issues'").fetchone():
+        return []
+    now = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+    rows = database.execute("""
+        SELECT task, code, checked_at FROM assignment_public_issues
+        WHERE checked_at BETWEEN ? AND ?
+          AND NOT EXISTS (SELECT 1 FROM jobs WHERE id=task)
+        ORDER BY checked_at DESC, task
+    """, (now - 10 * 60_000, now))
+    return [{"id": task, "network": network, "venue": "taskmarket", "reasonCode": code,
+             "updatedAt": datetime.datetime.fromtimestamp(stamp / 1000, datetime.timezone.utc).isoformat()}
+            for task, code, stamp in rows
+            if type(task) is str and re.fullmatch(r"0x[0-9a-f]{64}", task) and code in PUBLIC_POSTING_CODES
+            and type(stamp) is int]
+
+
 def receipt_feed(database, chain=42431):
     # The live worker only marks a job settled after matching its Tempo transfer.
     # Project individual public fields. Journal records can contain signed bytes.
@@ -190,14 +213,16 @@ def receipt_feed(database, chain=42431):
                 outcomes = {j["result"]["verdict"] for j in judgments}
                 verdict = "error" if "error" in outcomes else "needs_review" if "needs_review" in outcomes else "finalized"
             unsettled.append(dict(row, updatedAt=job["updated"], verdict=verdict, rewardUnits=job["agreement"]["rewardUnits"]))
-    return {"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": in_progress, "closed": closed}
+    return {"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": in_progress, "closed": closed,
+            "eligibility": public_posting_issues(database, chain, network)}
 
 
-def publish_receipts(evaluations, bucket, unsettled=(), in_progress=(), closed=()):
+def publish_receipts(evaluations, bucket, unsettled=(), in_progress=(), closed=(), eligibility=()):
     evaluations.sort(key=lambda row: (row["completedAt"], row["network"], row["id"]), reverse=True)
     unsettled = sorted(unsettled, key=lambda row: (row["updatedAt"], row["network"], row["id"]), reverse=True)
     active = sorted(in_progress, key=lambda row: (row["updatedAt"], row["network"], row["id"]), reverse=True)
-    payload = json.dumps({"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": active, "closed": sorted(closed, key=lambda r: (r["updatedAt"], r["id"]), reverse=True)},
+    payload = json.dumps({"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": active,
+                          "eligibility": sorted(eligibility, key=lambda r: (r["updatedAt"], r["network"], r["id"]), reverse=True), "closed": sorted(closed, key=lambda r: (r["updatedAt"], r["id"]), reverse=True)},
                          ensure_ascii=False, separators=(",", ":")).encode()
     digest = hashlib.sha256(payload).hexdigest()
     marker = ROOT / "last-published-receipts"
@@ -267,6 +292,7 @@ def monitor(bucket):
         if os.environ.get("MONITOR_MAINNET") == "1":
             deployments.append((ROOT / "mainnet", 4217, "mainnet.sqlite", "-mainnet", 4733))
         evaluations, unsettled, in_progress, closed = [], [], [], []
+        eligibility = []
         services_healthy = True
         for root, chain, object_name, suffix, port in deployments:
             db = sqlite3.connect((root / "state/taskmarket.sqlite").as_uri() + "?mode=ro", uri=True)
@@ -280,13 +306,14 @@ def monitor(bucket):
                 unsettled.extend(feed["unsettled"])
                 in_progress.extend(feed["inProgress"])
                 closed.extend(feed["closed"])
+                eligibility.extend(feed["eligibility"])
             finally:
                 db.close()
             processes = command("docker", "inspect", "--format", "{{.State.Running}}",
                                 "taskmarket-worker" + suffix, "taskmarket-ledger" + suffix).splitlines()
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/evaluations", timeout=5) as response:
                 services_healthy &= processes == ["true", "true"] and response.status == 200 and worker_has_lock(root)
-        publish_receipts(evaluations, os.environ["RECEIPTS_BUCKET"], unsettled, in_progress, closed)
+        publish_receipts(evaluations, os.environ["RECEIPTS_BUCKET"], unsettled, in_progress, closed, eligibility)
         healthy = int(services_healthy)
     finally:
         metrics = [{"MetricName": name, "Value": value, "Unit": "Count",

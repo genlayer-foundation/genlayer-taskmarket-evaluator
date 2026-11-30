@@ -1,4 +1,5 @@
 import copy
+import datetime
 import io
 import json
 from pathlib import Path
@@ -20,6 +21,22 @@ class PublicReceiptsTest(unittest.TestCase):
 
     def save(self, key, job):
         self.db.execute("INSERT INTO jobs VALUES (?, ?)", (key, json.dumps(job)))
+
+    def test_public_eligibility_projection_is_allowlisted_fresh_and_unique_to_its_chain(self):
+        self.db.execute("CREATE TABLE assignment_public_issues (task TEXT, code TEXT, checked_at INTEGER)")
+        now = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+        ids = ["0x" + str(n) * 64 for n in range(6)]
+        self.db.executemany("INSERT INTO assignment_public_issues VALUES(?,?,?)", [
+            (ids[0], "fees", now), (ids[1], "sensitive internal error", now),
+            (ids[2], "stake", now - 601_000), (ids[3], "hook", now + 60_000),
+            ("malformed", "mode", now), (ids[4], "visibility", now), (ids[5], "total", now)])
+        self.save(ids[5], self.job)
+        self.assertEqual(host.receipt_feed(self.db)["eligibility"], [])
+        self.db.execute("PRAGMA application_id = 42431")
+        row, = host.receipt_feed(self.db)["eligibility"]
+        self.assertEqual((row["id"], row["reasonCode"], row["network"]), (ids[0], "fees", "tempo-testnet"))
+        self.assertEqual(set(row), {"venue", "network", "id", "reasonCode", "updatedAt"})
+        self.assertEqual(host.receipt_feed(self.db, 4217)["eligibility"], [])
 
     def test_deadline_check_identifies_itself_and_flags_an_unavailable_deadline(self):
         job = {"id": self.job["id"], "phase": "tracked"}

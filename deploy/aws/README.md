@@ -53,9 +53,12 @@ The SQLite tables `live_cases` and `notice_deliveries` preserve the last public 
 
 The `PublicSite` stack output is the standalone Internet Court × Taskmarket landing page. Its `/explorer` reads the same-origin `ReceiptFeed` output. The monitor indexes enrolled jobs from each network’s bound journal. The `inProgress` list includes cases awaiting a submission and milestones still before the AI jury. The explorer reads each active case’s public live record for provisional decisions and appeals. Once every milestone has a finalized ruling, the case leaves the in-progress list. In `completed.json`, the `unsettled` list includes the agreed reward and jury reasons. Once the evaluator verifies a Tempo payment or refund, the job moves to `evaluations` with the transfer amount and receipt. The monitor publishes changes every minute and requests one minute of caching.
 
+The `eligibility` list contains the ID, network, venue, check time and an allowlisted reason for independently confirmed public assignments outside the service terms. The worker rechecks these postings every five minutes. Both the monitor and the explorer omit checks older than ten minutes. A publicly listed task with restricted submissions can receive a generic eligibility notice. The worker never needs to read those submissions. Unlisted, private, password-protected, unconfirmed and enrolled assignments are excluded from this list. Queue errors stay in the journal. At upgrade each wallet rechecks previously held postings once through its normal queue of up to 12 per tick.
+
 To release a site change, run the following from the repository root with the Foundation AWS profile and region set. The evaluator publishes the feed independently.
 
 ```sh
+npm run build:eligibility
 receipts=$(aws cloudformation describe-stack-resource --stack-name "$stack" --logical-resource-id Receipts --query StackResourceDetail.PhysicalResourceId --output text)
 aws s3 cp site/assets/ "s3://$receipts/assets/" --recursive --cache-control "public, max-age=60"
 preview_dir=$(mktemp -d)

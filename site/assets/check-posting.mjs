@@ -1,0 +1,46 @@
+import {eligibilityReasons} from "./eligibility-reasons.mjs";
+
+const form = document.getElementById("posting");
+const result = document.getElementById("result");
+const button = document.getElementById("check");
+let revision = 0;
+function node(tag, text) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  return element;
+}
+button.disabled = false;
+form.addEventListener("input", () => { revision++; result.replaceChildren(); });
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  const current = ++revision;
+  const values = new FormData(form);
+  const network = values.get("network");
+  if (!["tempo-mainnet", "tempo-testnet"].includes(network)) return;
+  try {
+    const {previewPosting} = await import("./eligibility-policy.mjs?network=" + network);
+    if (current !== revision) return;
+    const preview = previewPosting({mode:values.get("mode"), publicEvidence:!values.has("private"),
+      staked:values.has("stake"), hasFees:values.has("fees"), transformingHook:values.has("hook"),
+      selfAssigned:values.has("self")}, values.get("brief"), values.get("reward").trim());
+    if (!preview.eligible) {
+      const [title, nextStep] = eligibilityReasons[preview.code];
+      result.replaceChildren(node("h2", title), node("p", nextStep));
+      return;
+    }
+    const list = node("ul", "");
+    const token = network === "tempo-testnet" ? "test OUSD" : "OUSD";
+    for (const m of preview.milestones) {
+      const units = BigInt(m.awardUnits);
+      const fraction = (units % 1000000n).toString().padStart(6,"0").replace(/0+$/,"");
+      const amount = (units / 1000000n).toString() + (fraction ? "." + fraction : "");
+      list.append(node("li", amount + " " + token + " · " + m.rubric));
+    }
+    result.replaceChildren(node("h2", "Eligible posting terms"), list,
+      node("p", values.has("project")
+        ? "Choose Internet Court on the task, or set its wallet under Manage this project → Project reviewer for future tasks. After posting, Internet Court verifies the public project, owner or operator, and a single funding receipt for the full reward."
+        : "Select Internet Court under “Who checks the work” when you post."));
+  } catch {
+    if (current === revision) result.replaceChildren(node("p", "The check could not load. Please try again."));
+  }
+});

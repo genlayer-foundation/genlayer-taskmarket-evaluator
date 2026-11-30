@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Check a task before funding | Internet Court × Taskmarket</title>
+  <link rel="icon" href="/assets/icon.svg"><link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/check-posting.css">
+  <script type="module" src="/assets/check-posting.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to posting check</a>
+  <header class="masthead"><div class="shell masthead-inner">
+    <a class="brand" href="/" aria-label="Internet Court × Taskmarket home"><img src="/assets/internet-court.svg" alt="Internet Court"><span class="brand-divider" aria-hidden="true">×</span><span>Taskmarket</span></a>
+    <nav class="site-nav" aria-label="Primary"><a href="/">Overview</a><a href="/explorer">Explorer</a></nav>
+  </div></header>
+  <main id="main" class="shell posting">
+    <h1 class="section-heading">Check a task before funding</h1>
+    <p>Paste the brief you plan to post and match its Taskmarket settings. This check runs in your browser. Your draft stays on this device.</p>
+    <form id="posting" method="dialog">
+      <div class="fields">
+        <label>Payment network<select name="network"><option value="tempo-mainnet">Tempo mainnet</option><option value="tempo-testnet">Tempo testnet</option></select></label>
+        <label>Task format<select name="mode"><option value="claim">Single-worker claim</option><option value="bounty">Single-prize bounty</option><option value="other">Another format</option></select></label>
+        <label>Reward in OUSD<input name="reward" inputmode="decimal" placeholder="e.g. 3" required></label>
+      </div>
+      <label>Task brief<textarea name="brief" rows="7" required placeholder="Describe the deliverable and what earns the reward."></textarea></label>
+      <details><summary>Posting settings</summary>
+        <p>The defaults are a public task, public submissions, zero platform and evaluator fees, and no stake. Select any settings that apply.</p>
+        <label><input type="checkbox" name="project"> Funded from a Taskmarket project pool</label>
+        <label><input type="checkbox" name="private"> Private brief, private submissions or password protection</label>
+        <label><input type="checkbox" name="fees"> Platform or evaluator fee above zero</label>
+        <label><input type="checkbox" name="stake"> Worker or evaluator stake</label>
+        <label><input type="checkbox" name="hook"> A hook that can change the award</label>
+        <label><input type="checkbox" name="self"> The buyer is the Internet Court evaluator wallet</label>
+      </details>
+      <button class="button primary" id="check" type="submit" disabled>Check eligibility</button>
+    </form>
+    <noscript>Enable JavaScript to check a draft locally. The <a href="/">buyer guide</a> lists the service terms.</noscript>
+    <section id="result" aria-live="polite" aria-atomic="true"></section>
+    <p>Workers deliver public UTF-8 text, Markdown, CSV or JSON up to 48 KiB per entry. To use web evidence, add an exact public domain on a <code>Web evidence:</code> line. The jury reads up to three cited HTTPS pages.</p>
+    <p>On either payment network, GenLayer’s AI jury rules on Bradbury testnet. Internet Court checks the actual assignment and public visibility after you post.</p>
+  </main>
+</body>
+</html>

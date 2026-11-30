@@ -53,11 +53,12 @@ const projectIO = {
   },
   receipt:(tx:Hash)=>client.getTransactionReceipt({hash:tx}),
 };
-export async function verifyPublicProject(t:ProjectTask,p?:ChainProject, io=projectIO):Promise<ProjectBinding|undefined> {
+// Project membership and funding can be verified from public metadata without reading submissions.
+export async function verifyPublicProjectScope(t:ProjectTask,p?:ChainProject, io=projectIO):Promise<ProjectBinding|undefined> {
   if (!p && t.projectId == null) return;
   if (!p || typeof t.projectId!=="number" || !Number.isSafeInteger(t.projectId) || String(t.projectId)!==p.id)
     return no("marketplace and chain membership differ");
-  if (t.taskVisibility!=="public" || t.submissionVisibility!=="public" || t.hasAccessPassword || !t.evaluator ||
+  if (t.taskVisibility!=="public" || t.hasAccessPassword || !t.evaluator ||
       [p.creator,p.owner,p.pool].includes(zeroAddress) || [p.creator,p.owner,p.operator,p.pool].includes(t.evaluator) ||
       ![p.owner,p.operator].includes(t.requester) || (p.operator===zeroAddress ? p.creator!==p.owner : p.creator!==p.operator))
     return no("public visibility or requester authority could not be verified");
@@ -70,6 +71,11 @@ export async function verifyPublicProject(t:ProjectTask,p?:ChainProject, io=proj
   verifyProjectFunding(t.id,p,receipt);
   return {id:p.id,owner:p.owner,operator:p.operator,creator:p.creator,pool:p.pool,fundingTx:fundingTx.data};
 }
+export async function verifyPublicProject(t:ProjectTask,p?:ChainProject, io=projectIO):Promise<ProjectBinding|undefined> {
+  if ((p || t.projectId != null) && t.submissionVisibility !== "public") return no("public submissions required");
+  return verifyPublicProjectScope(t,p,io);
+}
+
 export function sameProject(binding:ProjectBinding|undefined, live:ChainProject|undefined) {
   return binding && live ? (["id","owner","operator","creator","pool"] as const).every(k=>binding[k]===live[k]) &&
     live.tracked && live.booked===live.reward : !binding && !live;

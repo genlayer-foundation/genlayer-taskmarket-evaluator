@@ -1,5 +1,6 @@
 import {parseUnits} from "viem";
-import {type Agreement, newAgreementSchema, settlementNetwork, Review} from "./model.js";
+import {type Agreement, newAgreementSchema, settlementNetwork} from "./model.js";
+import {UnsupportedPosting} from "./eligibility.js";
 import {losslessDescription, taskDescription} from "./description.js";
 import {webDomains, webSources} from "./webSources.js";
 
@@ -45,14 +46,14 @@ function plainMilestones(post: Posting): Agreement["milestones"] {
   const hosts = declarations.flatMap(match => match[1].split(",").map(s => s.trim().toLowerCase()));
   const domains = webDomains.safeParse(hosts);
   if (declarations.length && (!domains.success || webSources(domains.data,[post.description]).urls.length > 3))
-    throw new Review("Web evidence requires public domains and up to three cited pages");
+    throw new UnsupportedPosting("web");
   const web = declarations.length && domains.success ? {webDomains:domains.data} : {};
   const lines = [...post.description.matchAll(/^Milestone:[ \t]*([^\r\n]*)/gim)].map(match => match[1]);
   if (lines.some(line => /^\d+(?:\.\d+)?\s+(?:test\s+)?OUSD\b/i.test(line) || line.includes("|"))) {
-    if (post.mode !== "claim") throw new Review("Priced milestones require a claim task");
+    if (post.mode !== "claim") throw new UnsupportedPosting("milestones");
     return lines.map((line,i) => {
       const price = line.match(/^(\d{1,25}(?:\.\d{1,6})?) (?:test )?OUSD[ \t]*\|[ \t]*(.+)$/i);
-      if (!price) throw new Review("Write each priced line as Milestone: 1 OUSD | acceptance criterion");
+      if (!price) throw new UnsupportedPosting("milestones");
       return {id:"milestone-"+(i+1), awardUnits:String(parseUnits(price[1],6)), rubric:price[2].trim(), ...web};
     });
   }
@@ -62,8 +63,9 @@ function plainMilestones(post: Posting): Agreement["milestones"] {
 
 export function postedTerms(post: Posting): Agreement {
   const {description, mode, reward, feeBps} = post;
-  if (!["claim","bounty"].includes(mode) || reward <= 0n || feeBps !== 0)
-    throw new Review("Expected a funded claim or single-prize bounty with zero evaluator fee");
+  if (!["claim","bounty"].includes(mode)) throw new UnsupportedPosting("mode");
+  if (reward <= 0n || String(reward).length > 31) throw new UnsupportedPosting("reward");
+  if (feeBps !== 0) throw new UnsupportedPosting("fees");
   let terms: Agreement | undefined;
   const marker = "\n\nComplete Internet Court agreement\n";
   const tail = description.lastIndexOf(marker);
@@ -77,13 +79,19 @@ export function postedTerms(post: Posting): Agreement {
   } else if (/^(?:Agreement reference:|Milestone · |Rulings: GenLayer Bradbury|Escrow: .* on Tempo )/m.test(description)) {
     terms = formattedTerms(post);
   } else {
+    if (!description.trim() || description.trim().length > 12000) throw new UnsupportedPosting("brief");
+    const milestones = plainMilestones(post);
+    if (milestones.length > 8 || milestones.some(m => !m.rubric || m.rubric.length > 4000 || BigInt(m.awardUnits) <= 0n))
+      throw new UnsupportedPosting("milestones");
+    if (milestones.reduce((sum, m) => sum + BigInt(m.awardUnits), 0n) !== reward)
+      throw new UnsupportedPosting("total");
     const parsed = newAgreementSchema.safeParse({version:"genlayer-taskmarket/v2", settlementNetwork,
       rulingNetwork:"bradbury-testnet", ...(mode === "bounty" && {mode}), brief:description,
       rubricVersion:"taskmarket-posted-brief-v1", rewardUnits:String(reward), evaluatorFeeBps:feeBps,
-      milestones:plainMilestones(post)});
+      milestones});
     if (parsed.success) terms = parsed.data;
   }
   if (!terms || (terms.mode ?? "claim") !== mode || BigInt(terms.rewardUnits) !== reward || terms.evaluatorFeeBps !== feeBps)
-    throw new Review("Posted terms could not be verified against the funded task");
+    throw new UnsupportedPosting("agreement");
   return terms;
 }

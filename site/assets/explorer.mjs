@@ -1,3 +1,4 @@
+import {eligibilityReasons} from "./eligibility-reasons.mjs";
 import {evidenceLabel, finalOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
 
 const form = document.querySelector("#filters");
@@ -150,11 +151,28 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   return card;
 }
 
+function postingCard(row) {
+  const card = element("article", undefined, "case");
+  card.dataset.key = caseKey(row);
+  const meta = element("div", undefined, "case-meta");
+  meta.append(element("strong", "Outside service terms"), element("span", networks[row.network].label));
+  const [title, nextStep] = eligibilityReasons[row.reasonCode];
+  card.append(meta, element("h2", title), element("p", "The assignment reached Internet Court. A jury case could not open under these terms."),
+    element("p", nextStep));
+  const links = element("div", undefined, "case-links");
+  links.append(link("View posting on Taskmarket", networks[row.network].task + row.id),
+    link("Check a revised posting", "/assets/check-posting.html"), link("Link to this assignment", "/explorer?case=" + row.id + "&network=" + row.network));
+  card.append(links);
+  return card;
+}
+
 function withinScope(row) {
+  if (row.reasonCode && Date.now() - Date.parse(row.updatedAt) > 600_000) return false;
   const id = params.get("case"), network = params.get("network"), venue = params.get("venue");
   const q = (params.get("q") || "").trim().toLowerCase();
+  const terms = row.reasonCode ? eligibilityReasons[row.reasonCode] : [row.brief, ...row.rulings.map(r => r.milestone)];
   return (!id || id.toLowerCase() === row.id.toLowerCase()) && (!network || network === row.network) &&
-    (!venue || venue === row.venue) && (!q || [row.brief, row.id, ...row.rulings.map(r => r.milestone)].some(s => s.toLowerCase().includes(q)));
+    (!venue || venue === row.venue) && (!q || [row.id, ...terms].some(s => s.toLowerCase().includes(q)));
 }
 
 function render() {
@@ -162,6 +180,10 @@ function render() {
   const decision = params.get("verdict");
   const visible = [];
   for (const row of cases.filter(withinScope)) {
+    if (row.reasonCode) {
+      if (!decision || decision === "ineligible") visible.push({row, stage:"ineligible"});
+      continue;
+    }
     const snapshot = row.active && live.get(caseKey(row));
     const ms = milestones(row, snapshot || undefined);
     const final = row.mode === "bounty" ? row.verdict || snapshot?.bounty?.verdict : row.verdict && row.verdict !== "finalized" ? row.verdict : finalOutcome(ms);
@@ -174,10 +196,10 @@ function render() {
   const signature = JSON.stringify([params.toString(), visible]);
   if (signature === lastRender) return;
   lastRender = signature;
-  const expanded = new Set(Array.from(records.querySelectorAll("article")).filter(a => a.querySelector("details").open).map(a => a.dataset.key));
-  statusLine.textContent = visible.length ? visible.length + (visible.length === 1 ? " case" : " cases") :
+  const expanded = new Set(Array.from(records.querySelectorAll("article")).filter(a => a.querySelector("details")?.open).map(a => a.dataset.key));
+  statusLine.textContent = visible.length ? visible.length + (visible.length === 1 ? " record" : " records") :
     clear.hidden ? "No enrolled cases yet." : "No cases match these filters.";
-  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale}) => caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)))));
+  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale}) => row.reasonCode ? postingCard(row) : caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)))));
 }
 
 function filter() {
@@ -201,6 +223,15 @@ async function readIndex() {
     const entries = feed[group] === undefined && group !== "evaluations" ? [] : feed[group];
     if (!Array.isArray(entries) || !entries.every(row => validRecord(row, group))) throw Error();
     rows.push(...entries.map(row => ({...row, active: group === "inProgress"})));
+  }
+  const known = new Set(rows.map(caseKey));
+  for (const row of Array.isArray(feed.eligibility) ? feed.eligibility : []) {
+    if (row && row.venue === "taskmarket" && Object.hasOwn(networks, row.network) && transaction.test(row.id) &&
+        Object.hasOwn(eligibilityReasons, row.reasonCode) && row.reasonCode !== "visibility" &&
+        Number.isFinite(Date.parse(row.updatedAt)) && !known.has(caseKey(row))) {
+      rows.push({id:row.id, network:row.network, venue:"taskmarket", reasonCode:row.reasonCode, updatedAt:row.updatedAt});
+      known.add(caseKey(row));
+    }
   }
   cases = rows.sort((a,b) => Date.parse(b.completedAt || b.updatedAt) - Date.parse(a.completedAt || a.updatedAt));
   const active = new Set(cases.filter(r => r.active).map(caseKey));
