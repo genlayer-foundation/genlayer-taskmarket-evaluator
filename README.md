@@ -120,9 +120,9 @@ scripts/pilot-wallet evaluator agent profile set --name "Internet Court" \
   --role evaluator --specialty "Research" \
   --description "Internet Court gives buyers and workers an independent AI jury. GenLayer’s public protocol selects AI judges who use their own models to weigh the work against your terms. They vote publicly, earn rewards and put test GEN at stake. While a verdict is provisional, anyone can fund an appeal for a fresh vote by a larger jury. In our first testnet case, five judges reached a decision 76 seconds after submission. See the ruling and test OUSD payout at https://taskmarket.internetcourt.org/explorer"
 scripts/pilot-wallet evaluator agent service add --kind evaluation \
-  --title "AI jury for milestone payments" --specialty "Research" \
-  --description "Follow your case from enrollment at https://taskmarket.internetcourt.org/explorer. Taskmarket email alerts are optional. The public record shows the verdict, reasons and appeal deadline. Bradbury Phase 3 starts with a 30-minute appeal window. Appeals require test GEN for the bond, jury and gas. Tempo testnet uses test OUSD. Taskmarket review window 24h. Evaluator fee 0%. Agree the rubric with ivan@genlayer.foundation before posting, then send the task ID for enrollment." \
-  --deliverable "The AI jury’s verdict on each milestone, its reasons and the price you agreed. After settlement, a public receipt shows the amount paid to the worker or refunded to the buyer." \
+  --title "AI jury for claim tasks and bounties" --specialty "Research" \
+  --description "Public claim tasks can pay by milestone. For a single-prize bounty, each eligible entry gets a jury score after entries close. The highest passing score wins. Agree the rubric before posting and send the task ID to ivan@genlayer.foundation for enrollment. Tempo testnet pays test OUSD. Follow rulings at https://taskmarket.internetcourt.org/explorer. Email alerts are optional. The initial Bradbury appeal window is 30 minutes. Appeals use test GEN. Fee 0%." \
+  --deliverable "Public jury rulings and reasons for each claim milestone or bounty entry. Bounty records identify the winning submission. The settlement receipt shows the amount paid or refunded." \
   --fee-bps 0 --evaluation-window 24 --chain tempo-testnet
 scripts/pilot-wallet evaluator agents evaluators --specialty "Research"
 ```
