@@ -7,3 +7,8 @@
 .live-milestone details { margin-block: .8rem; }
 .live-milestone strong { color: var(--red); }
 .case-guide ol { padding-inline-start: 1.5rem; }
+.jury-votes { width: 100%; border-collapse: collapse; font-size: .92rem; text-align: left; }
+.jury-votes th,.jury-votes td { border-bottom: 1px solid var(--line); padding: .5rem .65rem .5rem 0; }
+.jury-votes a { font-family: var(--mono); overflow-wrap: anywhere; }
+.appeal-action { margin-block: 1rem; padding: 1rem; border-left: 3px solid var(--red); background: var(--cream); overflow-wrap: anywhere; }
+.appeal-action button:disabled { opacity: .65; cursor: default; }

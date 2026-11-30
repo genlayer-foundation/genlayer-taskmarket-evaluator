@@ -4,11 +4,12 @@ import { z } from "zod";
 import type { Address, Hash } from "viem";
 import { api, address, settlementNetwork, type Job, type Judgment } from "./model.js";
 import { observeRuling, provisionalReasons, publicRulingId, type LiveRuling } from "./bradbury.js";
+import { decisionHistory, type DecisionSnapshot } from "./juryRounds.js";
 import { cli } from "./tempo.js";
 import type { Journal } from "./store.js";
 
 const appealGuide = "Either party can ask a larger GenLayer jury to review a provisional ruling. Have a Bradbury wallet funded with test GEN before judging starts. The quote covers the bond and extra jury work. Allow for gas too. A failed appeal can cost you the bond. The appeal must reach the chain before its deadline. A Taskmarket appeal is separate.";
-export type CaseMilestone = LiveRuling & { milestone: string; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
+export type CaseMilestone = LiveRuling & { history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
 export type LiveCase = { id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
 type IO = {
   base: string;
@@ -66,6 +67,7 @@ export class CaseNotices {
   private reasons = new Map<string, NonNullable<LiveRuling["result"]>>();
   constructor(private journal: Journal, private io: IO) {
     journal.db.exec(`CREATE TABLE IF NOT EXISTS live_cases (task TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS archived_case_backfills (task TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS notice_deliveries (task TEXT, event TEXT, wallet TEXT, PRIMARY KEY(task,event,wallet));
       CREATE TABLE IF NOT EXISTS notice_skips (task TEXT, event TEXT, wallet TEXT, PRIMARY KEY(task,event,wallet));`);
   }
@@ -103,17 +105,22 @@ export class CaseNotices {
       return { ...previous, ...archived, status: "Finalized", result: { verdict: j.result.verdict, reasoning: j.result.reasoning.slice(0,6000) } };
     }
     const identity = { milestone: j.milestone, tx, evmTx: j.evmTx, bradburyPhase: 3 as const };
-    if (j.result && previous?.tx === tx && previous.status === "Finalized" && previous.result) return { ...previous, ...identity };
+    if (j.result && previous?.tx === tx && previous.status === "Finalized" && previous.result &&
+        previous.rounds?.length && !previous.juryStale && !previous.refreshPending) return { ...previous, ...identity };
     const observation = await this.io.observe(tx).catch(() => undefined);
     if (!observation) {
-      if (previous?.tx === tx && previous.decision && previous.deadline) return {...previous, ...identity, refreshPending:true};
+      if (previous?.tx === tx) return {...previous, ...identity, quote:undefined, refreshPending:true};
       return { ...identity, status: "Checking Bradbury" };
     }
     const result = observation.decision && (this.reasons.get(tx + ":" + observation.decision) ??
       (previous?.tx === tx && previous.decision === observation.decision && previous.status === observation.status ? previous.result : undefined));
     const ruling = j.result ?? result;
-    return { ...identity, ...observation,
+    const state = { ...identity, ...observation,
       ...(ruling ? { result: { verdict: ruling.verdict, reasoning: ruling.reasoning.slice(0,6000) } } : {}) };
+    const prior = previous?.tx === tx ? previous : undefined;
+    const history = decisionHistory(prior?.history ?? (prior ? decisionHistory([],prior) : []), state);
+    return {...state, ...(history.length && {history}),
+      ...(observation.rounds === undefined && prior?.rounds && {rounds:prior.rounds, juryStale:true as const})};
   }
   private async loadReasons(job: Job, j: Judgment, m: CaseMilestone) {
     if (m.refreshPending || !m.tx || !m.decision || m.status !== "Accepted" || m.result) return;
@@ -127,15 +134,18 @@ export class CaseNotices {
     const saved = this.journal.db.prepare("SELECT body FROM live_cases WHERE task=?").get(job.id);
     const previous: LiveCase | undefined = saved ? JSON.parse(String(saved.body)) : undefined;
     if (!job.evidence && job.phase !== "tracked" && job.phase !== "window_closed" && !previous) return;
-    // Some settled Phase 2 jobs predate live pages. Publish the verified journal without sending new notices.
-    const archive = job.phase === "settled" && job.judgments.length > 0 &&
-      job.judgments.every(j => !j.bradburyPhase && j.tx && j.result);
+    // Older settled jobs can predate live pages. Backfill the jury without messaging past participants.
+    const legacy = job.phase === "settled" && job.judgments.length > 0 && job.judgments.every(j => j.tx && j.result);
+    if (legacy && !previous) this.journal.db.prepare("INSERT OR IGNORE INTO archived_case_backfills VALUES(?)").run(job.id);
+    const archive = legacy && (job.judgments.every(j => !j.bradburyPhase) ||
+      Boolean(this.journal.db.prepare("SELECT 1 FROM archived_case_backfills WHERE task=?").get(job.id)));
     if (job.evidence && ["settled","disputed","review"].includes(job.phase)) {
       if (!previous && !archive) return;
       const recipients = participants(job);
       const complete = previous?.milestones.every(m => {
         if (!m.tx) return true;
         if (!m.bradburyPhase) return false;
+        if (m.bradburyPhase === 3 && m.status === "Finalized" && (!m.rounds?.length || m.juryStale || m.refreshPending)) return false;
         if (archive) return m.status === "Finalized";
         return m.status === "Canceled" || (m.status === "Finalized" &&
           (!m.result || recipients.every(w => this.handled(job.id, "final:" + m.tx, w))));

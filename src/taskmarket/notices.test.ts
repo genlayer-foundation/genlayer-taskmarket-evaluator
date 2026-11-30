@@ -8,6 +8,22 @@ import type { Job } from "./model.js";
 import type { LiveRuling } from "./bradbury.js";
 
 describe("participant appeal notices", () => {
+  it("backfills Phase 3 jury history for settled jobs without sending old notices after restart", async () => {
+    const folder = mkdtempSync(join(tmpdir(),"court-archive-three-"));
+    const db = new Journal(join(folder,"journal"));
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.judgments[0].bradburyPhase = 3;
+      const jury = {index:0,committed:1,revealed:1,result:1,jurors:[{address:job.evidence!.worker,vote:1}]};
+      const io = {base:"https://court.example",now:Date.now,publish:vi.fn(async (_record:LiveCase)=>{}),
+        send:vi.fn(),id:vi.fn(),reasons:vi.fn(),observe:vi.fn(async()=>({status:"Finalized",rounds:[jury]}))};
+      await new CaseNotices(db,io).update(job);
+      await new CaseNotices(db,io).update(job);
+      expect(io.publish.mock.calls).toHaveLength(1);
+      expect(io.publish.mock.calls[0][0].milestones[0].rounds).toEqual([jury]);
+      expect(io.send).not.toHaveBeenCalled();
+    } finally {db.close(); rmSync(folder,{recursive:true,force:true});}
+  });
   it("backfills a settled Phase 2 case from its verified ruling without querying Phase 3 or emailing participants", async () => {
     const folder = mkdtempSync(join(tmpdir(),"court-archive-"));
     const db = new Journal(join(folder,"journal"));

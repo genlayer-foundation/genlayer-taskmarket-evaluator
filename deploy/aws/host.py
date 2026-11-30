@@ -18,6 +18,52 @@ import urllib.request
 ROOT = Path("/srv/taskmarket-evaluator")
 SERVICE = "taskmarket-evaluator-testnet"
 
+def valid_jury_fields(item):
+    def uint(value):
+        return isinstance(value, str) and re.fullmatch(r"(0|[1-9][0-9]{0,77})", value)
+
+    def count(value, cap):
+        return type(value) is int and 0 <= value <= cap
+
+    if not {"rounds", "history", "quote", "juryStale"}.intersection(item):
+        return True
+    if item.get("bradburyPhase") != 3 or not re.fullmatch(r"0x[0-9a-fA-F]{64}", item.get("tx", "")):
+        return False
+    if "juryStale" in item and item["juryStale"] is not True:
+        return False
+    if "quote" in item:
+        q = item["quote"]
+        if not (uint(item.get("decision")) and type(item.get("deadline")) is int and
+                isinstance(q, dict) and set(q) == {"bond", "funding"} and all(uint(x) for x in q.values())):
+            return False
+    rounds = item.get("rounds", [])
+    history = item.get("history", [])
+    if not (isinstance(rounds, list) and len(rounds) <= 256 and isinstance(history, list) and len(history) <= 512):
+        return False
+    for r in rounds:
+        if not isinstance(r, dict) or set(r) != {"index", "committed", "revealed", "result", "jurors"}:
+            return False
+        jurors = r["jurors"]
+        if not (isinstance(jurors, list) and count(r["index"], 255) and count(r["result"], 255) and
+                count(r["committed"], len(jurors)) and count(r["revealed"], r["committed"])):
+            return False
+        for j in jurors:
+            if not (isinstance(j, dict) and set(j) == {"address", "vote"} and count(j["vote"], 255) and
+                    isinstance(j["address"], str) and re.fullmatch(r"0x[0-9a-fA-F]{40}", j["address"])):
+                return False
+    for d in history:
+        if not (isinstance(d, dict) and {"decision","deadline","status"} <= set(d) <= {"decision","deadline","status","result"} and
+                uint(d["decision"]) and count(d["deadline"], 2**53-1) and
+                d["status"] in ("Accepted","Undetermined","Validators timeout","Leader timeout","Finalized")):
+            return False
+        if "result" in d:
+            result = d["result"]
+            if not (isinstance(result, dict) and set(result) == {"verdict","reasoning"} and
+                    result["verdict"] in ("approve","reject","needs_review","error") and
+                    isinstance(result["reasoning"], str) and len(result["reasoning"]) <= 6000):
+                return False
+    return True
+
 
 def serve_cases(bucket, network, socket_path):
     if network not in ("tempo-testnet", "tempo-mainnet"):
@@ -45,7 +91,8 @@ def serve_cases(bucket, network, socket_path):
                             ("winner" in b and not re.fullmatch(r"0x[0-9a-f]{40}", b["winner"]))):
                         return self.send_error(400)
                 for item in record["milestones"]:
-                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score", "refreshPending"} or
+                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score", "refreshPending", "rounds", "history", "quote", "juryStale"} or
+                            not valid_jury_fields(item) or
                             ("refreshPending" in item and item["refreshPending"] is not True) or
                             ("entryTx" in item and not re.fullmatch(r"0x[0-9a-f]{64}", item["entryTx"])) or
                             ("score" in item and (type(item["score"]) is not int or not 0 <= item["score"] <= 100)) or

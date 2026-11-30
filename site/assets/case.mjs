@@ -1,4 +1,6 @@
 import {evidenceLabel, finalOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {appendJury} from "./jury-history.mjs";
+import {appendChallenge} from "./appeal.mjs";
 const query = new URLSearchParams(location.search);
 const network = query.get("network"), task = query.get("task");
 const validId = value => /^0x[a-f0-9]{64}$/.test(value || "");
@@ -7,12 +9,15 @@ const page = document.querySelector("#task");
 function el(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
 function link(label, url) { const a = el("a", label); a.href = url; a.className = "text-link"; return a; }
 let last = "", stopped = false, connected = false;
+let current = [];
 function render(data) {
   const outcome = data.bounty ? data.bounty.verdict : finalOutcome(data.milestones);
   statusLine.textContent = outcome ? "Final jury decision · " + juryLabels[outcome] : juryLabels[juryStage(data.phase, data.milestones)];
   const content = JSON.stringify(data);
+  current = data.milestones;
   if (content === last) return;
   last = content;
+  const expanded = new Set(Array.from(list.querySelectorAll("details[data-jury-group][open]"), d => d.dataset.juryGroup));
   list.replaceChildren();
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
   if (data.bounty?.winner) list.append(el("p","Winning worker · " + data.bounty.winner));
@@ -29,9 +34,13 @@ function render(data) {
     if (m.result && (m.status === "Finalized" || (m.status === "Accepted" && m.decision)))
       card.append(el("h3","Jury reasoning"),el("p",m.result.reasoning));
     if (validId(m.tx)) {
+      appendJury(card, m);
       for (const receipt of rulingLinks(m)) card.append(link(receipt.label, receipt.url));
       card.append(el("code",m.tx));
     }
+    appendChallenge(card, m, network, () => connected && current.some(item => item.tx === m.tx &&
+      !item.refreshPending && item.decision === m.decision && item.status === m.status && item.deadline === m.deadline &&
+      item.quote?.bond === m.quote?.bond && item.quote?.funding === m.quote?.funding));
     if (m.decision && Number.isSafeInteger(m.deadline) && validId(m.tx)) {
       const epoch = m.deadline * 1000;
       card.append(el("p","Decision " + m.decision + " · Appeal deadline " + new Date(epoch).toISOString().replace("T"," ").replace(".000Z"," UTC")));
@@ -49,9 +58,11 @@ function render(data) {
   if (data.phase === "settled" && outcome === "needs_review")
     list.append(el("p", "The buyer rejected the delivery after the evaluator timeout. The settlement receipt shows the buyer’s refund and the worker’s rejection fee."));
   if (data.phase === "settled") list.append(link("View settlement receipt","/explorer?network=" + network + "&case=" + task));
+  for (const d of list.querySelectorAll("details[data-jury-group]")) d.open = expanded.has(d.dataset.juryGroup);
   countdown();
 }
 function countdown() {
+  for (const section of list.querySelectorAll(".appeal-action")) section.updateChallenge();
   for (const node of list.querySelectorAll("[data-deadline]")) {
     const secs = Math.ceil((Number(node.dataset.deadline) - Date.now()) / 1000);
     node.textContent = secs > 0 ? secs + " seconds remaining by your device clock" : "The recorded appeal deadline has passed.";
@@ -68,11 +79,12 @@ async function refresh() {
     const data = await response.json();
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
-    stopped = ["settled","disputed","review","expired","cancelled","window_closed"].includes(data.phase) && data.milestones.every(m => !m.tx || ["Finalized","Canceled"].includes(m.status));
+    stopped = ["settled","disputed","review","expired","cancelled","window_closed"].includes(data.phase) && data.milestones.every(m =>
+      !m.tx || m.status === "Canceled" || (m.status === "Finalized" && (m.bradburyPhase !== 3 || (m.rounds?.length && !m.refreshPending && !m.juryStale))));
   } catch {
     connected = false;
     statusLine.textContent = last ? "Live updates interrupted. Check the linked Bradbury transaction for the current decision." : "Case data unavailable. Retrying…";
-    if (last) for (const details of list.querySelectorAll("details")) details.hidden = true;
+    countdown();
   }
   if (!stopped) setTimeout(refresh, 1000);
 }

@@ -1,0 +1,82 @@
+import { testnetBradbury } from "genlayer-js/chains";
+import { parseAbi, zeroAddress, type Address, type Hash, type PublicClient } from "viem";
+
+export type JuryRound = {
+  index: number; committed: number; revealed: number; result: number;
+  jurors: { address: Address; vote: number }[];
+};
+export type AppealQuote = { bond: string; funding: string };
+export type DecisionSnapshot = { decision: string; deadline: number; status: string; result?: { verdict: string; reasoning: string } };
+
+type StoredRound = {
+  round: bigint; votesCommitted: bigint; votesRevealed: bigint; result: number;
+  roundValidators: Address[]; validatorVotes: number[];
+};
+export function publicRound(round: StoredRound, expected: number): JuryRound {
+  const { roundValidators, validatorVotes } = round;
+  if (round.round !== BigInt(expected) || roundValidators.length !== validatorVotes.length ||
+      roundValidators.some(a => a === zeroAddress) || round.votesCommitted > BigInt(roundValidators.length) ||
+      round.votesRevealed > round.votesCommitted) throw new Error("Incomplete Bradbury jury round");
+  return { index: expected, committed: Number(round.votesCommitted), revealed: Number(round.votesRevealed),
+    result: round.result, jurors: roundValidators.map((address, i) => ({address, vote: validatorVotes[i]})) };
+}
+
+const pageAbi = parseAbi([
+  "function getRoundValidatorsPage(bytes32,uint256,uint256,uint256) view returns(address[],uint256)",
+  "function getValidatorVotes(bytes32,uint256) view returns(uint8[])",
+  "function getVotesCommitted(bytes32,uint256) view returns(uint256)",
+  "function getVotesRevealed(bytes32,uint256) view returns(uint256)",
+  "function getResult(bytes32,uint256) view returns(uint8)",
+]);
+// Large committees can exceed an RPC's limit for the legacy combined getter.
+// Read only the public fields, using the same 64-seat page size as the SDK.
+async function pagedRound(client: PublicClient, tx: Hash, round: bigint, blockNumber: bigint): Promise<StoredRound> {
+  const address = testnetBradbury.roundsStorageContract!.address;
+  const params = {address, abi:pageAbi, blockNumber} as const;
+  const page = (offset: bigint) => client.readContract({...params,functionName:"getRoundValidatorsPage",args:[tx,round,offset,64n]});
+  const args = [tx,round] as const;
+  const [[first,total],votes,votesCommitted,votesRevealed,result] = await Promise.all([
+    page(0n), client.readContract({...params,functionName:"getValidatorVotes",args}),
+    client.readContract({...params,functionName:"getVotesCommitted",args}),
+    client.readContract({...params,functionName:"getVotesRevealed",args}),
+    client.readContract({...params,functionName:"getResult",args}),
+  ]);
+  const roundValidators = [...first];
+  for (let offset = 64n; offset < total; offset += 64n) {
+    const [seats, count] = await page(offset);
+    if (count !== total) throw new Error("Bradbury committee changed inside a block");
+    roundValidators.push(...seats);
+  }
+  if (BigInt(roundValidators.length) !== total) throw new Error("Incomplete Bradbury committee");
+  return {round,roundValidators,validatorVotes:[...votes],votesCommitted,votesRevealed,result};
+}
+
+export async function juryRounds(client: PublicClient, tx: Hash, blockNumber: bigint) {
+  const {address, abi} = testnetBradbury.roundsStorageContract!;
+  const last = await client.readContract({address, abi, functionName:"getRoundNumber", args:[tx], blockNumber}) as bigint;
+  // The protocol fee schedule's MAX_ROUNDS is a uint8.
+  if (last > 255n) throw new Error("Unknown Bradbury round index");
+  const rounds = [];
+  for (let index = 0; index <= Number(last); index++) {
+    const stored = await client.readContract({address, abi, functionName:"getRoundData", args:[tx, BigInt(index)], blockNumber})
+      .catch(() => pagedRound(client,tx,BigInt(index),blockNumber)) as StoredRound;
+    if (stored.roundValidators.length === 0 && stored.votesCommitted === 0n && stored.votesRevealed === 0n) continue;
+    rounds.push(publicRound(stored, index));
+  }
+  return rounds;
+}
+
+export async function appealQuote(client: PublicClient, tx: Hash, decision: bigint, deadline: bigint, blockNumber: bigint): Promise<AppealQuote | undefined> {
+  const { address, abi } = testnetBradbury.consensusDataContract!;
+  const [id, bond, funding, expires] = await client.readContract({address, abi, functionName:"estimateLatestAppealCharge", args:[tx], blockNumber}) as readonly bigint[];
+  if (id !== decision || expires !== deadline) return;
+  return {bond: String(bond), funding: String(funding)};
+}
+
+export function decisionHistory(previous: DecisionSnapshot[], current: {decision?: string; deadline?: number; status: string; result?: DecisionSnapshot["result"]}) {
+  if (!current.decision || !current.deadline) return previous;
+  const old = previous.find(item => item.decision === current.decision);
+  const result = current.result ?? old?.result;
+  const record = { decision: current.decision, deadline: current.deadline, status: current.status, ...(result && {result}) };
+  return [...previous.filter(item => item.decision !== current.decision), record];
+}

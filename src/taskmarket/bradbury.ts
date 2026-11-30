@@ -17,6 +17,7 @@ import {
 } from "viem";
 import { address, commitment, entryEvidence, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { webSources } from "./webSources.js";
+import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
 import { bradburyDeployment, createBradburyClient, depositCeiling, juryFeeOptions, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
 export const code = readFileSync(
@@ -67,6 +68,8 @@ export async function publicRulingId(j: Judgment) {
 
 export type LiveRuling = {
   status: string;
+  rounds?: JuryRound[];
+  quote?: AppealQuote;
   decision?: string;
   deadline?: number;
   result?: { verdict: string; reasoning: string };
@@ -82,10 +85,18 @@ export async function observeRuling(tx: Hash): Promise<LiveRuling> {
   const status = ["Unknown", "Pending", "Proposing", "Committing", "Revealing", "Accepted",
     "Undetermined", "Finalized", "Canceled", "Appeal revealing", "Appeal committing",
     "Validators timeout", "Leader timeout", "Leader revealing"][Number(lifecycle.storedStatus)] ?? "Processing";
-  if (!lifecycle.decisionActive && (status !== "Finalized" || !lifecycle.latestDecision.appealDeadline)) return { status };
+  const latest = lifecycle.latestDecision;
+  // Jury/quote RPC availability must never suppress the underlying decision or its deadline.
+  const [rounds, quote] = await Promise.all([
+    juryRounds(evm, tx, block.number).catch(() => undefined),
+    lifecycle.decisionActive && block.timestamp < latest.appealDeadline
+      ? appealQuote(evm, tx, latest.decisionId, latest.appealDeadline, block.number).catch(() => undefined) : undefined,
+  ]);
+  const ruling = { status, ...(rounds && {rounds}), ...(quote && {quote}) };
+  if (!lifecycle.decisionActive && (status !== "Finalized" || !latest.appealDeadline)) return ruling;
   const decision = String(lifecycle.latestDecision.decisionId);
   const deadline = Number(lifecycle.latestDecision.appealDeadline);
-  return { status, decision, deadline };
+  return { ...ruling, decision, deadline };
 }
 
 export async function provisionalReasons(job: Job, j: Judgment, tx: Hash) {
