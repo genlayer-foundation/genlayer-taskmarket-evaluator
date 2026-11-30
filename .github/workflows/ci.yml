@@ -38,6 +38,10 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci
+      - name: Verify published buyer eligibility rules
+        run: |
+          npm run build:eligibility
+          git diff --exit-code -- site/assets/eligibility-policy.mjs site/assets/eligibility-reasons.mjs
       - run: npx tsc --noEmit
       - run: npm test
       - name: Check the public receipt projection
