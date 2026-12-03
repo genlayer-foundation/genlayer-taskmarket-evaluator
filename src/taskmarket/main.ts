@@ -10,8 +10,8 @@ import { address, agreementSchema, newAgreementSchema, hash, mainnet, operatorHo
 import { Assignments } from "./assignments.js";
 import { discover } from "./inbox.js";
 import { preparePilot } from "./pilot.js";
-import { advance } from "./engine.js";
-import { bradbury, bradburyPreflight } from "./bradbury.js";
+import { advanceJobs } from "./engine.js";
+import { bradbury, bradburyPreflight, envelopeFinalized } from "./bradbury.js";
 import * as tempo from "./tempo.js";
 import { collectEvidence, taskDetail } from "./evidence.js";
 import { runExample, scenarios } from "./demo.js";
@@ -160,7 +160,7 @@ async function main() {
       command === "pilot" ? await preparePilot(db, privateKeyToAccount(key).address) : undefined;
     const judge = await bradbury(key);
     notices = new CaseNotices(db, noticeIO());
-    const ports = { ...tempo, wallet, judge, collect: collectEvidence, casePublished: notices.casePublished.bind(notices) };
+    const ports = { ...tempo, wallet, judge, envelopeFinalized, collect: collectEvidence, casePublished: notices.casePublished.bind(notices) };
     if (command !== "once") {
       notices.tick();
       noticeTimer = setInterval(notices.tick.bind(notices), 10_000);
@@ -192,15 +192,7 @@ async function main() {
           console.error("Inbox retry:", err instanceof Error ? err.message : "unavailable");
         }
       }
-      const jobs = db.list();
-      // Recover any signed but unacknowledged deployment before allocating another nonce.
-      const pending = jobs.find(
-        (j) => j.phase === "evaluating" && j.judgments.some((r) => r.signed && !r.tx),
-      );
-      for (const j of pending ? [pending] : jobs) {
-        await advance(j, ports, () => db.save(j));
-        if (j.judgments.some((r) => r.signed && !r.tx) && j.phase === "evaluating") break;
-      }
+      await advanceJobs(db.list(), ports, job => db.save(job));
       if (command === "once") for (const job of db.list()) await notices.update(job);
       if (pilotId) {
         const job = db.get(pilotId)!;

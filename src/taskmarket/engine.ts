@@ -16,6 +16,7 @@ export type Ports = {
   submissionBlock: typeof tempo.submissionBlock;
   judge: (job: Job, j: Judgment, save: () => void) => Promise<void>;
   casePublished?: (job: Job) => boolean;
+  envelopeFinalized?: (judgment: Judgment) => Promise<boolean>;
   relay: typeof tempo.relay;
   settlement: typeof tempo.settlement;
   recoverVerdict: typeof tempo.recoverVerdict;
@@ -84,7 +85,30 @@ async function recoverProjectBinding(job:Job, p:Ports, observedAt:number) {
   }
   return project;
 }
-export async function advance(job: Job, p: Ports, persist: () => void) {
+const pendingEnvelope = (j: Judgment) => !!j.signed && !j.tx;
+
+export async function advanceJobs(jobs: Job[], p: Ports, save: (job: Job) => void) {
+  // The worker lock serializes ticks. Rebuild the reservation from the journal after each restart.
+  const pending = new Set(jobs.filter(job => job.judgments.some(pendingEnvelope)));
+  const ordered = [...pending, ...jobs.filter(job => !pending.has(job))];
+  for (const job of ordered) {
+    await advance(job, p, () => save(job), pending.size === 0);
+    if (job.phase !== "evaluating" && p.envelopeFinalized) {
+      // A deadline or review hold can stop replay. Release the nonce only after the
+      // original envelope is mined on the finalized chain. Retain its transaction hash.
+      for (const j of job.judgments.filter(pendingEnvelope)) {
+        if (await p.envelopeFinalized(j).catch(() => false)) {
+          delete j.signed;
+          save(job);
+        }
+      }
+    }
+    if (job.judgments.some(pendingEnvelope)) pending.add(job);
+    else pending.delete(job);
+  }
+}
+
+export async function advance(job: Job, p: Ports, persist: () => void, allowFreshRuling = true) {
   if (job.phase === "settled") {
     if (!job.settlement || job.settlement.transfers || !job.evidence || !job.decision || job.scenario ||
         (job.receiptRetryAt ?? 0) > Date.now()) return;
@@ -247,8 +271,11 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
       if ((await p.deadlineFromTransaction(job.evidence.submitTx, s.config.evaluationWindow)) < s.now)
         throw new Review("Evaluation deadline passed");
     }
-    const j = (job.bountyEntries && (job.judgments.find(x => x.signed && !x.tx) ??
-      job.judgments.find(x => !x.tx && !x.result))) || job.judgments.find(x => !x.result);
+    const unfinished = job.judgments.filter(r => !r.result);
+    const j = unfinished.find(pendingEnvelope) ??
+      (allowFreshRuling && job.bountyEntries ? unfinished.find(r => !r.tx) : undefined) ??
+      unfinished.find(r => allowFreshRuling || r.tx || r.evmTx);
+    if (!j && unfinished.length) return;
     if (job.project && ((!j && job.decision && !job.evaluateTx) || (j && !j.tx && !j.evmTx && !j.signed))) {
       const project = await (p.recheckProject ?? verifyPublicProject)(await (p.taskDetail ?? evidence.taskDetail)(job.id),s.project);
       if (project?.fundingTx !== job.project.fundingTx || job.bountyEntries?.some(entry =>

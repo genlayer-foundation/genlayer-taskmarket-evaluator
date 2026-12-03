@@ -60,6 +60,14 @@ const juryReader = createPublicClient({transport:fallback([
   http(bradburyEndpoint,{retryCount:0,timeout:4000}),http(orbitEndpoint,{retryCount:0,timeout:4000}),
 ],{retryCount:0})});
 const observer = createBradburyClient();
+export async function envelopeFinalized(j: Judgment, io = evm) {
+  if (!j.signed || !j.evmTx || keccak256(j.signed) !== j.evmTx) return false;
+  const receipt = await io.getTransactionReceipt({hash:j.evmTx});
+  const tip = await io.getBlock({blockTag:"finalized"});
+  if (receipt.transactionHash !== j.evmTx || receipt.blockNumber > tip.number) return false;
+  const block = await io.getBlock({blockNumber:receipt.blockNumber});
+  return block.hash === receipt.blockHash;
+}
 export async function publicRulingId(j: Judgment) {
   if (j.tx || !j.evmTx || j.bradburyPhase !== 3) return j.tx;
   const receipt = await evm.getTransactionReceipt({ hash: j.evmTx }).catch((error) => {

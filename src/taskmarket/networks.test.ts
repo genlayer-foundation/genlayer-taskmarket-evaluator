@@ -3,10 +3,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { keccak256, zeroHash } from "viem";
 
 const fixture = (name: string) => JSON.parse(readFileSync("examples/taskmarket/" + name + ".json", "utf8"));
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 describe("Bradbury rulings for Tempo mainnet", () => {
+  it("releases a held nonce only for the original envelope in a canonical finalized block", async () => {
+    const {envelopeFinalized} = await import("./bradbury.js");
+    const signed = "0x1234" as const, evmTx = keccak256(signed), blockHash = keccak256(evmTx);
+    const judgment = {milestone:"work",signed,evmTx};
+    const getTransactionReceipt = vi.fn().mockResolvedValue({transactionHash:evmTx,blockNumber:10n,blockHash,status:"reverted"});
+    const getBlock = vi.fn();
+    const io = {getTransactionReceipt,getBlock} as unknown as Parameters<typeof envelopeFinalized>[1];
+    expect(await envelopeFinalized({...judgment,evmTx:zeroHash},io)).toBe(false);
+    expect(getTransactionReceipt).not.toHaveBeenCalled();
+    getBlock.mockResolvedValueOnce({number:9n});
+    expect(await envelopeFinalized(judgment,io)).toBe(false);
+    getBlock.mockResolvedValueOnce({number:12n}).mockResolvedValueOnce({hash:zeroHash});
+    expect(await envelopeFinalized(judgment,io)).toBe(false);
+    getBlock.mockResolvedValueOnce({number:12n}).mockResolvedValueOnce({hash:blockHash});
+    expect(await envelopeFinalized(judgment,io)).toBe(true);
+    expect(getBlock).toHaveBeenLastCalledWith({blockNumber:10n});
+  });
   it("binds new rulings to Phase 3 and preserves the published Phase 2 evidence hash", async () => {
     const { bindRulingDeployment, inputs, publicRulingId } = await import("./bradbury.js");
     const { decide } = await import("./model.js");

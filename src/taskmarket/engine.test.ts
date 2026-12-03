@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { advance } from "./engine.js";
+import { advance, advanceJobs, type Ports } from "./engine.js";
 import { CaseNotices } from "./notices.js";
 import { example, fixtureAddress, runExample, simulation, type Scenario } from "./demo.js";
 import { Journal, publicJob } from "./store.js";
@@ -33,6 +33,76 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
+  it("reserves only fresh Bradbury signatures across a lost response and worker restart", async () => {
+    function enroll(name: string) {
+      const id = digest(name);
+      db.track(id, example(false));
+      return {id, ...simulation(db.get(id)!, "approval")};
+    }
+    const fresh = enroll("fresh"), polling = enroll("polling"), payout = enroll("payout");
+    const overdue = enroll("overdue"), pending = enroll("last enrolled, processed first");
+    async function prepare(task: typeof payout, ticks: number) {
+      for (let i=0; i<ticks; i++) {
+        const job = db.get(task.id)!;
+        await advance(job, task.p, () => db.save(job));
+      }
+    }
+    await prepare(polling, 1);
+    await prepare(payout, 4);
+    payout.s.now = 300000;
+    overdue.s.now = 2000;
+    Object.assign(overdue.s.task, {status:1, expiryTime:1n, deliverable:zeroHash});
+    const tasks = new Map([fresh, polling, payout, overdue, pending].map(task => [task.id,task]));
+    let recover = false, signatures = 0;
+    const envelope = digest("pending fixture"), evmTx = digest("pending envelope hash");
+    const ports: Ports = {
+      ...pending.p,
+      state: async id => tasks.get(id)!.s,
+      relay: (job, action) => tasks.get(job.id)!.p.relay(job, action),
+      settlement: job => tasks.get(job.id)!.p.settlement(job),
+      judge: async (job, j, save) => {
+        if (job.id !== pending.id) return tasks.get(job.id)!.p.judge(job,j,save);
+        if (!j.signed) { signatures++; j.signed = envelope; j.evmTx = evmTx; save(); }
+        if (!recover) throw new Error("deployment acknowledgment pending");
+        j.tx = digest("recovered ruling");
+        delete j.signed;
+        save();
+      },
+    };
+    const tick = () => advanceJobs(db.list(), ports, job => db.save(job));
+    await tick();
+    expect(db.get(pending.id)!.judgments[0]).toMatchObject({signed:envelope,evmTx});
+    expect(db.get(fresh.id)!.judgments[0].tx).toBeUndefined();
+    expect(db.get(polling.id)!.judgments[0].result?.verdict).toBe("approve");
+    expect(db.get(overdue.id)!.submissionClosedAt).toBe(1);
+    expect(db.get(payout.id)!.finalizeTx).toBeTruthy();
+    db.close(); db = new Journal(join(dir,"journal"));
+    await tick();
+    expect(db.get(payout.id)!.phase).toBe("settled");
+    expect(db.get(fresh.id)!.judgments[0].tx).toBeUndefined();
+    recover = true;
+    await tick();
+    expect(db.get(fresh.id)!.judgments[0].tx).toBeTruthy();
+    expect(signatures).toBe(1);
+  });
+
+  it("retains a held envelope reservation until its original transaction is finalized", async () => {
+    const h = harness();
+    const heldId = digest("held");
+    db.track(heldId,example(false));
+    const held = db.get(heldId)!;
+    const signed = digest("held fixture"), evmTx = digest("held transaction");
+    held.phase = "review"; held.judgments = [{milestone:"guide",signed,evmTx}];
+    db.save(held);
+    h.p.envelopeFinalized = vi.fn().mockRejectedValueOnce(new Error("RPC offline")).mockResolvedValue(true);
+    await advanceJobs(db.list(), h.p, j => db.save(j));
+    expect(h.counts().deployments).toBe(0);
+    expect(db.get(heldId)!.judgments[0].signed).toBe(signed);
+    await advanceJobs(db.list(), h.p, j => db.save(j));
+    expect(h.counts().deployments).toBe(1);
+    expect(db.get(heldId)).toMatchObject({phase:"review",judgments:[{evmTx}]});
+    expect(db.get(heldId)!.judgments[0].signed).toBeUndefined();
+  });
   it.each([[false, false], [true, false], [false, true]])("settles all bounty entries under one prize (reject %s, tie %s)", async (reject, tie) => {
     const h = harness();
     const job = h.get();

@@ -271,13 +271,22 @@ export async function verifySent(tx: Hash) {
     if (!(err instanceof TransactionReceiptNotFoundError)) throw err;
   }
 }
-export async function settlement(job: Job): Promise<Settlement | undefined> {
+export async function settlement(job: Job, io = client): Promise<Settlement | undefined> {
   const known = job.settlement?.tx ?? job.finalizeTx;
-  const tip = await finalizedHeight();
+  const tip = (await io.getBlock({blockTag:"finalized"})).number;
   if (known) {
-    const r = await receipt(known);
-    if (r.blockNumber <= tip) return verifySettlement(job, r);
-    return;
+    const r = await io.getTransactionReceipt({hash:known}).catch(error => {
+      if (!job.settlement && error instanceof TransactionReceiptNotFoundError) return undefined;
+      throw error;
+    });
+    if (r) {
+      if (r.transactionHash !== known) throw new Review("Tempo receipt has a different transaction hash");
+      if (r.status === "success" || job.settlement) {
+        if (r.blockNumber > tip) return;
+        return verifySettlement(job, r);
+      }
+    }
+    // finalizeTx records our attempt. Another finalizer can win even if ours reverts or disappears.
   }
   // Another actor can finalize. Search bounded windows from the verified submission and resume the cursor.
   const fromBlock = BigInt(job.cursor ?? job.evidence!.submitBlock);
@@ -291,14 +300,22 @@ export async function settlement(job: Job): Promise<Settlement | undefined> {
       : parseAbiItem(
           "event TaskCompleted(bytes32 indexed taskId,address indexed requester,address indexed worker,uint256 workerPayment,uint256 platformFee)",
         );
-  const logs = await client.getLogs({
+  const logs = await io.getLogs({
     address: diamond,
     event,
     args: { taskId: job.id },
     fromBlock,
     toBlock,
+    strict: true,
   });
-  if (logs.length) return verifySettlement(job, await receipt(logs[0].transactionHash));
+  if (logs.length) {
+    const log = logs[0];
+    const r = await io.getTransactionReceipt({hash:log.transactionHash});
+    if (r.transactionHash !== log.transactionHash || r.blockHash !== log.blockHash ||
+        r.blockNumber !== log.blockNumber || r.blockNumber < fromBlock || r.blockNumber > toBlock)
+      throw new Review("Tempo receipt differs from the finalized settlement event");
+    return verifySettlement(job, r);
+  }
   job.cursor = String(toBlock + 1n);
 }
 

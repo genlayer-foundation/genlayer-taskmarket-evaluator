@@ -125,7 +125,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   const links = element("div", undefined, "case-links");
   const permalink = "/explorer?case=" + row.id + "&network=" + row.network;
   links.append(link("Link to this case", permalink));
-  if (inProgress || buyerAction || row.mode === "bounty" || live.has(key)) links.append(link("Follow live jury record", "/case?network=" + row.network + "&task=" + row.id));
+  links.append(link(inProgress ? "Follow live jury record" : "View jury record", "/case?network=" + row.network + "&task=" + row.id));
   if (ms.length === 1)
     for (const receipt of rulingLinks(ms[0])) links.append(link(receipt.label, receipt.url));
   const detail = element("details");

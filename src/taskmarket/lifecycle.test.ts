@@ -1,11 +1,12 @@
 import {readFileSync} from "node:fs";
 import {describe,it,expect,vi} from "vitest";
-import {encodeAbiParameters,encodeEventTopics,encodeFunctionData,parseAbi,zeroAddress,type Hash,type Address,type TransactionReceipt} from "viem";
+import {encodeAbiParameters,encodeEventTopics,encodeFunctionData,parseAbi,TransactionReceiptNotFoundError,zeroAddress,type Hash,type Address,type TransactionReceipt} from "viem";
 import {chainId,diamond,ousd,digest,type Job} from "./model.js";
 import {verifySettlement} from "./settlementProof.js";
 import {verifyPublicProject,verifyProjectFunding, type ChainProject} from "./projects.js";
 import {appealRecord,resolvedBy,observeDispute,settlementCall} from "./nativeDisputes.js";
 import {advance,type Ports} from "./engine.js";
+import {settlement} from "./tempo.js";
 
 const buyer="0x8d1d58d5869b360156ce574239528226c80657bd",worker="0xfa3353b21e13e41f4e221ad6010ff782c7bcc390";
 const evaluator="0x1380a30dc76b58580101e240b80c25134944b20f", pool="0xb66af014c739246cf3c58da0afcab1339cb10b30";
@@ -29,6 +30,52 @@ function transfer(to:Address,amount:bigint) {
     data:encodeAbiParameters([{type:"uint256"}],[amount])} as unknown as TransactionReceipt["logs"][number];
 }
 describe("revision 31 settlement evidence",()=>{
+  it.each(["dropped","reverted"])("recovers another finalizer's verified payout after our attempt %s", async failure=>{
+    const r=fixture("split-payout"), j=job(), attempted=digest("our attempt");
+    j.finalizeTx=attempted;
+    j.evidence!.submitBlock=String(r.blockNumber-20000n);
+    const getLogs=vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{
+      transactionHash:r.transactionHash,blockNumber:r.blockNumber,blockHash:r.blockHash,
+    }]);
+    const io={getBlock:vi.fn().mockResolvedValue({number:r.blockNumber}),getLogs,
+      getTransactionReceipt:vi.fn(async ({hash}:{hash:Hash})=>{
+        if (hash===r.transactionHash) return r;
+        if (hash!==attempted) throw Error("Unexpected receipt request");
+        if (failure==="dropped") throw new TransactionReceiptNotFoundError({hash});
+        return {...r,transactionHash:attempted,status:"reverted"};
+      })} as unknown as Parameters<typeof settlement>[1];
+    expect(await settlement(j,io)).toBeUndefined();
+    expect(j.cursor).toBe(String(r.blockNumber));
+    const restarted:Job=JSON.parse(JSON.stringify(j));
+    const verified=await settlement(restarted,io);
+    expect(verified).toMatchObject({tx:r.transactionHash,transfers:[
+      {role:"worker",units:"700000"},{role:"buyer_refund",units:"300000"}]});
+    expect(restarted.finalizeTx).toBe(attempted);
+    expect(restarted.decision).toEqual(j.decision);
+    expect(io!.getBlock).toHaveBeenCalledWith({blockTag:"finalized"});
+    expect(getLogs.mock.calls.map(([q])=>[q.fromBlock,q.toBlock])).toEqual([
+      [r.blockNumber-20000n,r.blockNumber-1n],[r.blockNumber,r.blockNumber]]);
+    expect(getLogs).toHaveBeenCalledWith(expect.objectContaining({address:diamond,args:{taskId:id},strict:true,
+      event:expect.objectContaining({name:"TaskCompleted"})}));
+  });
+  it("refuses an unverified winning receipt and keeps an existing settlement bound to its transaction", async ()=>{
+    const r=fixture("split-payout"),j=job();
+    j.evidence!.submitBlock=String(r.blockNumber);
+    j.finalizeTx=digest("dropped");
+    const getLogs=vi.fn().mockResolvedValue([{transactionHash:r.transactionHash,blockNumber:r.blockNumber,blockHash:r.blockHash}]);
+    const getTransactionReceipt=vi.fn(async ({hash}:{hash:Hash})=>{
+      if (hash===j.finalizeTx) throw new TransactionReceiptNotFoundError({hash});
+      return {...r,logs:r.logs.filter(l=>l.address.toLowerCase()!==ousd)};
+    });
+    const io={getBlock:async()=>({number:r.blockNumber}),getLogs,getTransactionReceipt} as unknown as Parameters<typeof settlement>[1];
+    await expect(settlement(j,io)).rejects.toThrow("OUSD receipt");
+    expect(j.cursor).toBeUndefined();
+    j.settlement={...verifySettlement(j,r),tx:digest("archived settlement")};
+    getTransactionReceipt.mockRejectedValue(new TransactionReceiptNotFoundError({hash:j.settlement.tx}));
+    await expect(settlement(j,io)).rejects.toThrow();
+    expect(getLogs).toHaveBeenCalledTimes(1);
+    expect(getTransactionReceipt).toHaveBeenLastCalledWith({hash:j.settlement.tx});
+  });
   it("proves both legs of the historical testnet partial and refuses missing, duplicated or misrouted refunds",()=>{
     const r=fixture("split-payout");
     expect(r.transactionHash).toBe("0xd63058f789d1865cd500d0f9db68952fd7eda8b30d754315de22974498af16a1");
