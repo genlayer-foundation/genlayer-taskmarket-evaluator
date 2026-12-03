@@ -1,11 +1,19 @@
 import { describe, it, expect, vi } from "vitest";
-import { caseOutcome, juryLabels } from "../../site/assets/jury.mjs";
+import { caseOutcome, juryLabels, juryStage, missedSubmissionText } from "../../site/assets/jury.mjs";
 import { renderSettlement } from "../../site/assets/settlement.mjs";
 
 const milestone = verdict => ({ status:"Finalized", result:{verdict} });
 const mixed = [milestone("approve"), milestone("reject")];
 
 describe("case and explorer verdicts", () => {
+  it("distinguishes a missed submission from a jury timeout and a confirmed closure", () => {
+    const empty = [{status:"No submission received"}];
+    expect(juryStage("tracked",empty,20)).toBe("awaiting_buyer");
+    expect(juryStage("tracked",empty)).toBe("enrolled");
+    expect(juryStage("window_closed",empty,20)).toBe("window_closed");
+    expect(juryStage("expired",empty,20)).toBe("expired");
+    expect(missedSubmissionText(20)).toContain("Thu, 01 Jan 1970 00:00:20 GMT");
+  });
   it("shows the recorded partial award for mixed claim milestones, including before settlement", () => {
     expect(juryLabels[caseOutcome({phase:"ready",milestones:mixed,evaluatorVerdict:"partial"})]).toBe("Partial award");
     expect(caseOutcome({milestones:mixed,evaluatorVerdict:"partial"},"finalized")).toBe("partial");

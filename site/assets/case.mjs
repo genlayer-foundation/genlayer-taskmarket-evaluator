@@ -1,5 +1,5 @@
 import {renderSettlement} from "./settlement.mjs";
-import {evidenceLabel, caseOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
 const query = new URLSearchParams(location.search);
@@ -13,13 +13,15 @@ let last = "", stopped = false, connected = false;
 let current = [];
 function render(data) {
   const outcome = caseOutcome(data);
-  statusLine.textContent = outcome ? "Final jury decision · " + juryLabels[outcome] : juryLabels[juryStage(data.phase, data.milestones)];
+  const stage = juryStage(data.phase, data.milestones, data.submissionClosedAt);
+  statusLine.textContent = outcome ? "Final jury decision · " + juryLabels[outcome] : juryLabels[stage];
   const content = JSON.stringify(data);
   current = data.milestones;
   if (content === last) return;
   last = content;
   const expanded = new Set(Array.from(list.querySelectorAll("details[data-jury-group][open]"), d => d.dataset.juryGroup));
   list.replaceChildren();
+  if (stage === "awaiting_buyer") list.append(el("p", missedSubmissionText(data.submissionClosedAt)));
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
   if (data.bounty?.winner) list.append(el("p","Winning worker · " + data.bounty.winner));
   if (data.phase === "window_closed") list.append(el("p","Taskmarket’s deadline to issue a payment verdict passed. The original escrow has no Internet Court payment decision."));

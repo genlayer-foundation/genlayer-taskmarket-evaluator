@@ -16,8 +16,14 @@ export const juryLabels = {
   approve: "Approved", reject: "Rejected", partial: "Partial award", needs_review: "Payment decision withheld",
   error: "Evaluation failed", finalized: "Jury rulings finalized", enrolled: "Awaiting submission",
   submitted: "Awaiting jury", judging: "Jury deliberating", provisional: "Provisional decision", appeal: "Appeal in progress",
+  awaiting_buyer: "Submission deadline passed · awaiting buyer action",
   entries_open: "Awaiting close of entries", window_closed: "Evaluator deadline passed", expired: "Task expired", cancelled: "Task cancelled", paused: "Evaluation paused", finalizing: "Finalizing evaluation",
 };
+
+export function missedSubmissionText(timestamp) {
+  return "The submission window closed on " + new Date(timestamp * 1000).toUTCString() +
+    " without a delivery. The buyer can manage the escrow on Taskmarket.";
+}
 
 export function evidenceLabel(domains) {
   return Array.isArray(domains) && domains.length
@@ -35,7 +41,9 @@ export function milestoneLabel(m) {
   return m.status === "Awaiting jury" ? "Awaiting jury" : m.status || juryLabels.judging;
 }
 
-export function juryStage(phase, milestones) {
+export function juryStage(phase, milestones, submissionClosedAt) {
+  if (phase === "tracked" && Number.isSafeInteger(submissionClosedAt) && submissionClosedAt > 0 &&
+      milestones.every(m => !m.tx)) return "awaiting_buyer";
   if (phase === "window_closed") return "window_closed";
   if (phase === "tracked" && milestones.some(m => m.status === "Awaiting close of entries")) return "entries_open";
   if (milestones.some(m => m.status?.startsWith("Appeal "))) return "appeal";

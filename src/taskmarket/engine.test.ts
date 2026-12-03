@@ -74,6 +74,45 @@ describe("Taskmarket worker", () => {
     expect(h.get()).toMatchObject({phase:"window_closed",bountyDeadline:2000,judgments:[]});
     expect(h.counts()).toEqual({deployments:0,writes:0,finalizations:0});
   });
+  it.each([0, 1])("tracks a missed claim deadline until an onchain change (status %s)", async status => {
+    const h = harness();
+    const delivery = h.s.task.deliverable;
+    Object.assign(h.s.task, { status, expiryTime: 20n, deliverable: zeroHash });
+    const io = { publish: vi.fn().mockResolvedValue(undefined), send: vi.fn(), id: vi.fn(), observe: vi.fn(),
+      reasons: vi.fn(), now: Date.now, base: "https://court.example" };
+    const notices = new CaseNotices(db, io);
+    h.s.now = 20000;
+    await h.tick();
+    expect(h.get().submissionClosedAt).toBeUndefined();
+    h.s.now = 21000;
+    await h.tick();
+    await notices.update(h.get());
+    expect(io.publish.mock.lastCall?.[0]).toMatchObject({ phase: "tracked", submissionClosedAt: 20,
+      milestones: [{status:"No submission received"}] });
+    expect(h.get().settlement).toBeUndefined();
+    expect(h.counts()).toEqual({deployments:0,writes:0,finalizations:0});
+
+    // A restart or extended deadline must not leave the case permanently closed.
+    db.close(); db = new Journal(join(dir,"journal"));
+    h.s.task.expiryTime = 30n;
+    await h.tick();
+    await new CaseNotices(db, io).update(h.get());
+    expect(h.get().submissionClosedAt).toBeUndefined();
+    expect(io.publish.mock.lastCall?.[0].milestones[0].status).toBe("Awaiting submission");
+    h.s.now = 31000;
+    await h.tick();
+    expect(h.get().submissionClosedAt).toBe(30);
+    if (status === 1) {
+      Object.assign(h.s.task, {status:5, reward:0n});
+      await h.tick();
+      expect(h.get().phase).toBe("expired");
+    } else {
+      Object.assign(h.s.task, {status:7, deliverable:delivery});
+      await h.tick();
+      expect(h.get().phase).toBe("evaluating");
+    }
+    expect(h.get().submissionClosedAt).toBeUndefined();
+  });
   it("publishes the case from enrollment and judges a submission with neither mailbox registered", async () => {
     const h = harness();
     const io = {base: "https://court.example", now: Date.now, publish: vi.fn().mockResolvedValue(undefined),

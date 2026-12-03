@@ -69,6 +69,9 @@ TRANSFER_ROLES = {"worker", "buyer_refund", "project_refund", "evaluator_fee", "
 
 
 def valid_lifecycle(row):
+    if "submissionClosedAt" in row and not (row.get("phase") == "tracked" and
+            type(row["submissionClosedAt"]) is int and 0 < row["submissionClosedAt"] < 10**11 and "bounty" not in row):
+        return False
     def hex_value(value, length):
         return isinstance(value, str) and bool(re.fullmatch(r"0x[0-9a-f]{%d}" % length, value))
 
@@ -123,7 +126,7 @@ def serve_cases(bucket, network, socket_path):
                 if not 0 < size <= 512_000:
                     return self.send_error(413)
                 record = json.loads(self.rfile.read(size))
-                if (set(record) - {"id", "network", "phase", "milestones", "bounty", "nativeDispute", "marketAppeal", "settlement", "projectFunding", "evaluatorVerdict"} or
+                if (set(record) - {"id", "network", "phase", "milestones", "submissionClosedAt", "bounty", "nativeDispute", "marketAppeal", "settlement", "projectFunding", "evaluatorVerdict"} or
                         not valid_lifecycle(record) or
                         not {"id", "network", "phase", "milestones"} <= set(record) or
                         record["network"] != network or record["id"] != self.path[1:]):
@@ -278,6 +281,10 @@ def receipt_feed(database, chain=42431):
                 if int(requester_resolution[amount]) > 0]}
         if valid_lifecycle(proof):
             row.update(proof)
+        closed_at = job.get("submissionClosedAt")
+        if (job["phase"] == "tracked" and not job.get("evidence") and not judgments
+                and job["agreement"].get("mode") != "bounty" and type(closed_at) is int and 0 < closed_at < 10**11):
+            row["submissionClosedAt"] = closed_at
         by_milestone = {j["milestone"]: j for j in judgments}
         if job["agreement"].get("mode") == "bounty":
             row["mode"] = "bounty"

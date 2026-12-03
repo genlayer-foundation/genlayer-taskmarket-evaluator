@@ -174,6 +174,7 @@ export type Job = {
   receiptRetryAt?: number;
   bountyEntries?: Evidence[];
   bountyDeadline?: number;
+  submissionClosedAt?: number; // Unix seconds from the observed Tempo claim.
   judgments: Judgment[];
   decision?: Decision;
   evaluateTx?: Hash;

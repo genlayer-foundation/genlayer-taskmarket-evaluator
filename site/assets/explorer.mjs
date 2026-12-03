@@ -1,6 +1,6 @@
 import {eligibilityReasons} from "./eligibility-reasons.mjs";
 import {renderSettlement} from "./settlement.mjs";
-import {evidenceLabel, caseOutcome, juryLabels, juryStage, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 
 const form = document.querySelector("#filters");
 const statusLine = document.querySelector("#status");
@@ -76,8 +76,14 @@ function validRecord(row, group) {
 }
 
 function milestones(row, snapshot) {
+  const observed = snapshot || row;
+  let waiting = "Awaiting jury";
+  if (observed.phase === "tracked") {
+    waiting = row.mode === "bounty" ? "Awaiting close of entries" :
+      observed.submissionClosedAt ? "No submission received" : "Awaiting submission";
+  } else if (observed.phase === "window_closed") waiting = "Evaluator deadline passed";
   return row.rulings.map(r => {
-    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : (snapshot?.phase ?? row.phase) === "tracked" ? (row.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission") : row.phase === "window_closed" ? "Evaluator deadline passed" : "Awaiting jury"};
+    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : waiting};
     if (r.result) return {...base, status: "Finalized", result: {verdict: r.result, reasoning: r.reason}};
     const m = snapshot?.milestones.find(item => item.milestone === r.milestone);
     if (!m || !transaction.test(m.tx) || (r.tx && m.tx !== r.tx)) return base;
@@ -85,7 +91,7 @@ function milestones(row, snapshot) {
   });
 }
 
-function caseCard(row, stage, ms, inProgress, stale, expanded) {
+function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedAt) {
   const network = networks[row.network], key = caseKey(row);
   const card = element("article", undefined, "case");
   card.dataset.key = key;
@@ -93,7 +99,11 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   const timestamp = row.completedAt || row.updatedAt;
   const time = element("time", date.format(new Date(timestamp)));
   time.dateTime = timestamp;
-  meta.append(element("strong", stage === "window_closed" ? "Closed without a payment verdict" : inProgress ? "Case in progress" : "Final jury decision"), element("span", network.label), time);
+  const buyerAction = stage === "awaiting_buyer";
+  let category = inProgress ? "Case in progress" : "Final jury decision";
+  if (buyerAction) category = "Escrow pending";
+  if (["expired", "cancelled", "window_closed"].includes(stage)) category = "Closed without a payment verdict";
+  meta.append(element("strong", category), element("span", network.label), time);
   const headline = row.brief.length <= 160 ? row.brief : row.brief.match(/^.{1,157}?[.!?](?=\s)/s)?.[0] ||
     row.brief.slice(0,157).replace(/\s+\S*$/, "") + "…";
   const decision = stage === "provisional" && ms.length === 1 ? milestoneLabel(ms[0]) : juryLabels[stage];
@@ -101,6 +111,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   if (stage === "enrolled" || stage === "submitted" || stage === "entries_open") {
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
+  if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));
   if (row.winner) card.append(element("p", "Winning worker · " + row.winner));
   if (row.bountyDeadline) card.append(element("p", "Taskmarket evaluator deadline · " + new Date(row.bountyDeadline).toUTCString()));
   if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));
@@ -114,7 +125,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded) {
   const links = element("div", undefined, "case-links");
   const permalink = "/explorer?case=" + row.id + "&network=" + row.network;
   links.append(link("Link to this case", permalink));
-  if (inProgress || row.mode === "bounty" || live.has(key)) links.append(link("Follow live jury record", "/case?network=" + row.network + "&task=" + row.id));
+  if (inProgress || buyerAction || row.mode === "bounty" || live.has(key)) links.append(link("Follow live jury record", "/case?network=" + row.network + "&task=" + row.id));
   if (ms.length === 1)
     for (const receipt of rulingLinks(ms[0])) links.append(link(receipt.label, receipt.url));
   const detail = element("details");
@@ -190,10 +201,11 @@ function render() {
     const ms = milestones(row, snapshot || undefined);
     const final = caseOutcome({milestones:ms, evaluatorVerdict:snapshot?.evaluatorVerdict,
       bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, row.verdict);
-    const stage = final || juryStage(snapshot?.phase || row.phase, ms);
-    const inProgress = row.active && !final;
+    const submissionClosedAt = (snapshot || row).submissionClosedAt;
+    const stage = final || juryStage(snapshot?.phase || row.phase, ms, submissionClosedAt);
+    const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed"].includes(stage);
     if (!decision || decision === stage || (decision === "in_progress" && inProgress))
-      visible.push({row, stage, ms, inProgress, stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
+      visible.push({row, stage, ms, inProgress, submissionClosedAt, stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
   }
   clear.hidden = !["q","venue","network","verdict","case"].some(k => params.get(k));
   const signature = JSON.stringify([params.toString(), visible]);
@@ -202,7 +214,7 @@ function render() {
   const expanded = new Set(Array.from(records.querySelectorAll("article")).filter(a => a.querySelector("details")?.open).map(a => a.dataset.key));
   statusLine.textContent = visible.length ? visible.length + (visible.length === 1 ? " record" : " records") :
     clear.hidden ? "No enrolled cases yet." : "No cases match these filters.";
-  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale}) => row.reasonCode ? postingCard(row) : caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)))));
+  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale, submissionClosedAt}) => row.reasonCode ? postingCard(row) : caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)), submissionClosedAt)));
 }
 
 function filter() {

@@ -196,6 +196,19 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertEqual(feed["evaluations"] + feed["unsettled"], [])
         self.assertEqual(host.receipt_feed(self.db, 4217)["inProgress"], [])
 
+    def test_unsubmitted_claim_can_await_the_buyer_without_a_ruling_or_settlement(self):
+        self.db.execute("PRAGMA application_id=42431")
+        job = {k: self.job[k] for k in ("id", "agreement", "updated")}
+        job.update(phase="tracked", judgments=[], submissionClosedAt=20)
+        self.save("claim", job)
+        feed = host.receipt_feed(self.db)
+        row, = feed["inProgress"]
+        self.assertEqual(row["submissionClosedAt"], 20)
+        self.assertNotIn("verdict", row)
+        self.assertNotIn("settlement", row)
+        self.assertTrue(host.valid_lifecycle(row))
+        self.assertFalse(host.valid_lifecycle({**row, "submissionClosedAt": "private text"}))
+
     def test_partial_milestones_remain_in_progress_until_all_are_final(self):
         job = copy.deepcopy(self.job)
         job["phase"] = "evaluating"

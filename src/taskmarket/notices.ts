@@ -11,7 +11,7 @@ import type { Journal } from "./store.js";
 
 const appealGuide = "Either party can ask a larger GenLayer jury to review a provisional ruling. Have a Bradbury wallet funded with test GEN before judging starts. The quote covers the bond and extra jury work. Allow for gas too. A failed appeal can cost you the bond. The appeal must reach the chain before its deadline. A Taskmarket appeal is separate.";
 export type CaseMilestone = LiveRuling & { history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
-export type LiveCase = PublicLifecycle & { evaluatorVerdict?: Decision["verdict"]; id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
+export type LiveCase = PublicLifecycle & { submissionClosedAt?: number; evaluatorVerdict?: Decision["verdict"]; id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
 type IO = {
   base: string;
   publish: (record: LiveCase) => Promise<void>;
@@ -161,15 +161,16 @@ export class CaseNotices {
           JSON.stringify(previous.marketAppeal) === JSON.stringify(job.marketAppeal) &&
           JSON.stringify(previous.projectFunding) === JSON.stringify(projectFunding)) return;
     }
+    const submissionClosedAt = job.phase === "tracked" ? job.submissionClosedAt : undefined;
     const milestones: CaseMilestone[] = job.evidence ? await Promise.all(job.judgments.map(async j => {
       const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone));
       const domains = (j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find(m => m.id === j.milestone))?.webDomains;
       return { ...record, ...(domains && {webDomains:domains}), ...(j.entryTx && {entryTx:j.entryTx, score:j.result?.score}) };
     })) : job.agreement.milestones.map(m => ({
       milestone: m.id, webDomains: m.webDomains,
-      status: job.phase === "window_closed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
+      status: submissionClosedAt ? "No submission received" : job.phase === "window_closed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
     }));
-    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
+    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, submissionClosedAt, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,
         winningEntry:job.decision?.winningEntry, winner:job.decision?.verdict === "approve" ? job.decision.worker : undefined}}) };
     const body = JSON.stringify(record);

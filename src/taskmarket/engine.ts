@@ -115,6 +115,7 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
     if ((job.phase === "tracked" || held) && beforeEvaluation && s.task.id === job.id &&
         s.task.mode === (job.agreement.mode === "bounty" ? bountyMode : claimMode) && s.config.evaluator.toLowerCase() === p.wallet &&
         !s.verdict.issued && s.task.deliverable === zeroHash && [5, 6].includes(s.task.status)) {
+      delete job.submissionClosedAt;
       job.phase = s.task.status === 5 ? "expired" : "cancelled";
       save();
       return;
@@ -202,8 +203,18 @@ export async function advance(job: Job, p: Ports, persist: () => void) {
       if (s.task.status !== 7) {
         if (job.evidence || ![0, 1].includes(s.task.status))
           throw new Review("Task left the expected review lifecycle");
-        if (job.message) save();
+        const expiry = Number(s.task.expiryTime);
+        const closedAt = beforeEvaluation && s.task.deliverable === zeroHash && expiry > 0 && s.now > expiry * 1000
+          ? expiry : undefined;
+        if (job.submissionClosedAt !== closedAt || job.message) {
+          job.submissionClosedAt = closedAt;
+          save();
+        }
         return;
+      }
+      if (job.submissionClosedAt !== undefined) {
+        delete job.submissionClosedAt;
+        save();
       }
       const source = {
         worker: address.parse(s.task.worker),
