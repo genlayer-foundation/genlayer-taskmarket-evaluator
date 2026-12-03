@@ -3,7 +3,7 @@ import { keccak256, sha256, stringToBytes } from "viem";
 import { collectBounty, collectEvidence } from "./evidence.js";
 import { discover } from "./inbox.js";
 import { example, fixtureAddress } from "./demo.js";
-import { api, chainId, digest, type Job } from "./model.js";
+import { api, chainId, digest, bountyEntryIssues, Review, type Job } from "./model.js";
 import type { Journal } from "./store.js";
 import { taskDescription } from "./description.js";
 
@@ -32,13 +32,14 @@ const task = {
   hooks: [],
   platformFeeBps: 0,
 };
-function publicData(tamper: "none" | "manifest" | "file" | "terms", description = task.description, mode = "claim") {
+function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "offline", description = task.description, mode = "claim",
+  policy?: keyof typeof bountyEntryIssues) {
   const contents = "A public guide.";
-  const file = stringToBytes(contents);
+  const file = policy === "encoding" ? Uint8Array.of(255) : stringToBytes(contents);
   const item = {
     fileName: "guide.md",
-    mimeType: "text/markdown",
-    sizeBytes: file.length,
+    mimeType: policy === "media" ? "image/png" : "text/markdown",
+    sizeBytes: policy === "size" ? 48*1024+1 : file.length,
     sha256Hash: sha256(file),
     keccak256Hash: keccak256(file),
     displayOrder: 0,
@@ -48,7 +49,7 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms", description 
   const submitTx = digest("submit");
   const previewUrl = "https://taskmarket." + "a".repeat(32) + ".r2.cloudflarestorage.com/guide";
   const path = "/api/tasks/" + id;
-  const responses: Record<string, string> = {
+  const responses: Record<string, string | Uint8Array<ArrayBuffer>> = {
     [path]: JSON.stringify({ ...task, mode, description: tamper === "terms" ? "different agreement" : description }),
     [path + "/submissions"]: JSON.stringify([
       {
@@ -58,16 +59,16 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms", description 
         rejectedAt: null,
         submitTxHash: submitTx,
         deliverableHash: source.deliverable,
-        artifacts: [{ id: artifact, displayOrder: 0, keccak256Hash: item.keccak256Hash }],
+        artifacts: tamper === "index" ? [] : [{ id: artifact, displayOrder: 0, keccak256Hash: item.keccak256Hash }],
       },
     ]),
     [path + "/submissions/" + subId + "/manifest"]: manifest + (tamper === "manifest" ? " " : ""),
     [path + "/artifacts/" + artifact + "/preview"]: JSON.stringify({ previewUrl }),
-    "/guide": tamper === "file" ? "B public guide." : contents,
+    "/guide": tamper === "file" ? "B public guide." : Uint8Array.from(file),
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: URL) => new Response(responses[url.pathname], { status: 200 })),
+    vi.fn(async (url: URL) => new Response(responses[url.pathname], {status: tamper === "offline" && url.pathname === "/guide" ? 503 : 200})),
   );
   return { source, submitTx, contents };
 }
@@ -83,6 +84,30 @@ describe("public evidence", () => {
     expect(entry.files[0].text).toBe(f.contents);
     rejected.mockResolvedValue(true);
     await expect(collectBounty(job,requester,evaluator,1n,verify,rejected)).rejects.toThrow("Ineligible");
+  });
+  it.each(["size", "media", "encoding"] as const)("records verified %s failures against the entry", async issue => {
+    const bounty = {...agreement, mode:"bounty" as const};
+    const job = {id,agreement:bounty} as Job;
+    const fixture = publicData("none", taskDescription(bounty), "bounty", issue);
+    const verify = vi.fn().mockResolvedValue(34n);
+    const [entry] = await collectBounty(job,requester,evaluator,1n,verify,async () => false);
+    expect(verify).toHaveBeenCalledWith(fixture.submitTx,worker,fixture.source.deliverable);
+    expect(entry).toMatchObject({worker, files:[], submitBlock:"34", entryIssue:bountyEntryIssues[issue]});
+    expect(digest(entry.manifest)).toBe(fixture.source.deliverable);
+  });
+  it("preserves integrity holds and retries outages before classifying a bounty entry", async () => {
+    const bounty = {...agreement, mode:"bounty" as const};
+    const collect = (verify = async () => 1n) => collectBounty({id,agreement:bounty} as Job,
+      requester,evaluator,1n,verify,async () => false);
+    publicData("none",taskDescription(bounty),"bounty","size");
+    await expect(collect(async () => {throw new Review("Invalid submission receipt");})).rejects.toThrow("receipt");
+    for (const tamper of ["manifest","index","file"] as const) {
+      publicData(tamper,taskDescription(bounty),"bounty",tamper === "file" ? "encoding" : "media");
+      await expect(collect()).rejects.toBeInstanceOf(Review);
+    }
+    publicData("offline",taskDescription(bounty),"bounty","encoding");
+    await expect(collect()).rejects.toThrow("503");
+    await expect(collect()).rejects.not.toBeInstanceOf(Review);
   });
   it("binds the visible headline, rubric and prices to the enrolled agreement", async () => {
     const description = taskDescription(agreement);

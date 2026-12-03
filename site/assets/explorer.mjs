@@ -70,6 +70,8 @@ function validRecord(row, group) {
   return Array.isArray(row.rulings) && row.rulings.length > 0 && row.rulings.every(m => {
     if (!m || typeof m.milestone !== "string" || typeof m.rubric !== "string" || !units.test(m.priceUnits)) return false;
     if (m.webDomains !== undefined && !(Array.isArray(m.webDomains) && m.webDomains.every(h => typeof h === "string"))) return false;
+    if (m.entryIssue !== undefined) return row.mode === "bounty" && transaction.test(m.entryTx) &&
+      !m.tx && !m.result && typeof m.entryIssue === "string";
     if ((active || group === "closed") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
     return transaction.test(m.tx) && typeof m.reason === "string" && ["approve","reject","needs_review","error"].includes(m.result);
   });
@@ -84,6 +86,7 @@ function milestones(row, snapshot) {
   } else if (observed.phase === "window_closed") waiting = "Evaluator deadline passed";
   return row.rulings.map(r => {
     const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : waiting};
+    if (r.entryIssue) return {...base, status:"Ineligible entry", entryIssue:r.entryIssue};
     if (r.result) return {...base, status: "Finalized", result: {verdict: r.result, reasoning: r.reason}};
     const m = snapshot?.milestones.find(item => item.milestone === r.milestone);
     if (!m || !transaction.test(m.tx) || (r.tx && m.tx !== r.tx)) return base;
@@ -101,6 +104,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   time.dateTime = timestamp;
   const buyerAction = stage === "awaiting_buyer";
   let category = inProgress ? "Case in progress" : "Final jury decision";
+  if (!inProgress && ms.length && ms.every(m => m.entryIssue)) category = "Bounty eligibility decision";
   if (buyerAction) category = "Escrow pending";
   if (["expired", "cancelled", "window_closed"].includes(stage)) category = "Closed without a payment verdict";
   meta.append(element("strong", category), element("span", network.label), time);
@@ -136,7 +140,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   row.rulings.forEach((r, i) => {
     const m = ms[i], item = element("li");
     item.append(element("h3", r.milestone + " · " + milestoneLabel(m)), element("p", r.rubric),
-      element("p", evidenceLabel(r.webDomains)),
+      element("p", m.entryIssue || evidenceLabel(r.webDomains)),
       element("p", (row.mode === "bounty" ? "Contest prize " : "Agreed price ") + money(r.priceUnits, network.token)));
     if (ms.length > 1)
       for (const receipt of rulingLinks(m)) item.append(link(receipt.label, receipt.url));

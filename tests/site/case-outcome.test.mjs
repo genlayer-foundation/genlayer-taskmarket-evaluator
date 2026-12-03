@@ -14,6 +14,13 @@ describe("case and explorer verdicts", () => {
     expect(juryStage("expired",empty,20)).toBe("expired");
     expect(missedSubmissionText(20)).toContain("Thu, 01 Jan 1970 00:00:20 GMT");
   });
+  it("finishes bounty eligibility checks without displaying excluded entries as pending juries", () => {
+    const excluded = {status:"Ineligible entry", entryIssue:"Entry contains an unsupported file type."};
+    expect(juryStage("evaluating",[excluded])).toBe("finalizing");
+    expect(juryStage("evaluating",[excluded,{...milestone("approve"),tx:"ruling"}])).toBe("finalizing");
+    expect(caseOutcome({milestones:[excluded],bounty:{}})).toBeNull();
+    expect(caseOutcome({milestones:[excluded],bounty:{verdict:"reject"}})).toBe("reject");
+  });
   it("shows the recorded partial award for mixed claim milestones, including before settlement", () => {
     expect(juryLabels[caseOutcome({phase:"ready",milestones:mixed,evaluatorVerdict:"partial"})]).toBe("Partial award");
     expect(caseOutcome({milestones:mixed,evaluatorVerdict:"partial"},"finalized")).toBe("partial");

@@ -14,7 +14,8 @@ let current = [];
 function render(data) {
   const outcome = caseOutcome(data);
   const stage = juryStage(data.phase, data.milestones, data.submissionClosedAt);
-  statusLine.textContent = outcome ? "Final jury decision · " + juryLabels[outcome] : juryLabels[stage];
+  const decisionLabel = data.milestones.length && data.milestones.every(m => m.entryIssue) ? "Bounty eligibility decision" : "Final jury decision";
+  statusLine.textContent = outcome ? decisionLabel + " · " + juryLabels[outcome] : juryLabels[stage];
   const content = JSON.stringify(data);
   current = data.milestones;
   if (content === last) return;
@@ -27,7 +28,7 @@ function render(data) {
   if (data.phase === "window_closed") list.append(el("p","Taskmarket’s deadline to issue a payment verdict passed. The original escrow has no Internet Court payment decision."));
   for (const m of data.milestones) {
     const card = el("article", ""); card.className = "live-milestone";
-    card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",evidenceLabel(m.webDomains)));
+    card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",m.entryIssue || evidenceLabel(m.webDomains)));
     if (m.refreshPending) card.append(el("p","Last observed ruling. Reconnecting to Bradbury. Open the ruling to check the current appeal status."));
     if (validId(m.entryTx)) {
       card.append(link(m.entryTx === data.bounty?.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry",

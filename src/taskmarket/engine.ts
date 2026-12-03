@@ -124,8 +124,10 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     return;
   }
   if (["expired", "cancelled", "window_closed"].includes(job.phase)) return;
-  const held = job.phase === "review";
   const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
+  const retryBountyEligibility = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode === "bounty" &&
+    ["Submission exceeds text budget", "Unsupported submission media type"].includes(job.message ?? "");
+  const held = job.phase === "review" && !retryBountyEligibility;
   const checkHeldVerdict=!!(held && job.decision && job.evidence && job.evaluateTx);
   if (held && !beforeEvaluation && !checkHeldVerdict) return;
   const save = () => {
@@ -133,6 +135,11 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     persist();
   };
   try {
+    if (retryBountyEligibility) {
+      // Old workers held the whole bounty before collecting any evidence. Repeat the normal checks.
+      job.phase = "tracked";
+      save();
+    }
     const s = await p.state(job.id);
     if (s.task.id === zeroHash) return;
     // Closing an unsubmitted task releases escrow. Its remaining reward can legitimately be zero.
@@ -214,9 +221,10 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
           (tx,worker,hash) => p.submissionBlock(tx,job.id,worker,hash),
           worker => (p.rejectedWorker ?? tempo.rejectedWorker)(job.id,worker,contest.block));
         if (!entries.length || BigInt(entries.length) !== contest.count) throw new Error("Incomplete bounty entry set");
-        job.bountyEntries = entries;
-        job.evidence = entries[0];
-        job.judgments = entries.map((e,i) => ({milestone:"Entry " + (i+1) + " · " + e.worker, entryTx:e.submitTx}));
+        job.bountyEntries = entries.map(({entryIssue, ...e}) => e);
+        job.evidence = job.bountyEntries[0];
+        job.judgments = entries.map((e,i) => ({milestone:"Entry " + (i+1) + " · " + e.worker, entryTx:e.submitTx,
+          ...(e.entryIssue && {entryIssue:e.entryIssue})}));
         job.phase = "evaluating";
         save();
         return; // Recheck the chain after loading the files, before starting a jury.
@@ -271,7 +279,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       if ((await p.deadlineFromTransaction(job.evidence.submitTx, s.config.evaluationWindow)) < s.now)
         throw new Review("Evaluation deadline passed");
     }
-    const unfinished = job.judgments.filter(r => !r.result);
+    const unfinished = job.judgments.filter(r => !r.entryIssue && !r.result);
     const j = unfinished.find(pendingEnvelope) ??
       (allowFreshRuling && job.bountyEntries ? unfinished.find(r => !r.tx) : undefined) ??
       unfinished.find(r => allowFreshRuling || r.tx || r.evmTx);

@@ -6,9 +6,9 @@ import { advance, advanceJobs, type Ports } from "./engine.js";
 import { CaseNotices } from "./notices.js";
 import { example, fixtureAddress, runExample, simulation, type Scenario } from "./demo.js";
 import { Journal, publicJob } from "./store.js";
-import { agreementSchema, bountyMode, digest, type Job } from "./model.js";
+import { agreementSchema, bountyMode, bountyEntryIssues, decide, digest, type Job } from "./model.js";
 import { previewLocation } from "./evidence.js";
-import { encodeEventTopics, encodeAbiParameters, parseAbi, zeroHash, type Log } from "viem";
+import { encodeEventTopics, encodeAbiParameters, parseAbi, zeroAddress, zeroHash, type Log } from "viem";
 import { operationId, verifySettlement, verifyRequesterRejection } from "./tempo.js";
 import { diamond } from "./model.js";
 
@@ -135,6 +135,53 @@ describe("Taskmarket worker", () => {
     await h.tick(); await h.tick();
     expect(h.get().phase).toBe("settled");
     expect(h.counts()).toEqual({deployments:2,writes:1,finalizations:1});
+  });
+  it.each([false,true])("settles a bounty after durable per-entry exclusions (all ineligible: %s)", async allIneligible => {
+    const h = harness();
+    const job = h.get();
+    job.agreement.mode = "bounty";
+    // Existing holds from the old collector can only reopen through fresh verification.
+    job.phase = "review";
+    job.message = "Unsupported submission media type";
+    db.save(job);
+    Object.assign(h.s.task, {mode:bountyMode, worker:zeroAddress, deliverable:zeroHash, status:0, expiryTime:1n});
+    h.s.now = 2000;
+    h.s.contest = {count:2n, deadline:200000, block:50n};
+    const eligible = await h.p.collect(job, {requester:h.s.task.requester,worker:fixtureAddress("5"),
+      evaluator:h.p.wallet,deliverable:digest("valid")}, async () => 1n);
+    const invalid = {...eligible, worker:fixtureAddress("6"), submitTx:digest("invalid"), files:[], entryIssue:bountyEntryIssues.media};
+    h.p.collectBounty = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(
+      [invalid, allIneligible ? {...eligible,files:[],entryIssue:bountyEntryIssues.encoding} : eligible]);
+    const io = { publish:vi.fn().mockResolvedValue(undefined), send:vi.fn().mockResolvedValue("no-inbox"), id:vi.fn(), observe:vi.fn(),
+      reasons:vi.fn(), now:Date.now, base:"https://court.example" };
+    await h.tick(); // Retryable outage during legacy hold recovery.
+    expect(h.get()).toMatchObject({phase:"tracked", message:"offline"});
+    await h.tick();
+    expect(h.get()).toMatchObject({phase:"evaluating", judgments:[{entryIssue:bountyEntryIssues.media},{}]});
+    db.close(); db = new Journal(join(dir,"journal"));
+    const notices = new CaseNotices(db,io);
+    h.p.casePublished = j => notices.casePublished(j);
+    await h.tick();
+    expect(h.counts().writes).toBe(0);
+    if (allIneligible) expect(h.get().decision?.verdict).toBe("reject");
+    else expect(h.get().decision).toBeUndefined();
+    await notices.update(h.get()); await notices.drain();
+    expect(io.publish.mock.lastCall?.[0].milestones[0]).toMatchObject({entryTx:invalid.submitTx,
+      status:"Ineligible entry", entryIssue:bountyEntryIssues.media});
+    for (let i=0; i<5 && !h.get().evaluateTx; i++) await h.tick();
+    const decided = h.get();
+    expect(decided.decision).toMatchObject(allIneligible
+      ? {verdict:"reject", worker:zeroAddress, awardUnits:"0", score:0}
+      : {verdict:"approve", worker:eligible.worker, winningEntry:eligible.submitTx});
+    expect(decided.judgments[0].tx).toBeUndefined();
+    const previous = decided.decision!.evidenceHash;
+    decided.judgments[0].entryIssue = bountyEntryIssues.size;
+    expect(decide(decided).evidenceHash).not.toBe(previous);
+    h.s.now = 300000;
+    await h.tick(); await h.tick();
+    expect(h.get().phase).toBe("settled");
+    expect(h.get().settlement?.kind).toBe(allIneligible ? "refund" : "payment");
+    expect(h.counts()).toEqual({deployments:allIneligible ? 0 : 1, writes:1, finalizations:1});
   });
   it("records an expired bounty cutoff without a jury or payment", async () => {
     const h = harness(); const job = h.get(); job.agreement.mode = "bounty"; db.save(job);

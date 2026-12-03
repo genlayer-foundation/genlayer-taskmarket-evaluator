@@ -3,14 +3,14 @@ import { request } from "node:http";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Address, Hash } from "viem";
-import { api, address, settlementNetwork, type Decision, type Job, type Judgment } from "./model.js";
+import { api, address, settlementNetwork, type BountyEntryIssue, type Decision, type Job, type Judgment } from "./model.js";
 import { observeRuling, provisionalReasons, publicRulingId, type LiveRuling } from "./bradbury.js";
 import { decisionHistory, type DecisionSnapshot } from "./juryRounds.js";
 import { cli } from "./tempo.js";
 import type { Journal } from "./store.js";
 
 const appealGuide = "Either party can ask a larger GenLayer jury to review a provisional ruling. Have a Bradbury wallet funded with test GEN before judging starts. The quote covers the bond and extra jury work. Allow for gas too. A failed appeal can cost you the bond. The appeal must reach the chain before its deadline. A Taskmarket appeal is separate.";
-export type CaseMilestone = LiveRuling & { history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
+export type CaseMilestone = LiveRuling & { history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryIssue?: BountyEntryIssue; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
 export type LiveCase = PublicLifecycle & { submissionClosedAt?: number; evaluatorVerdict?: Decision["verdict"]; id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
 type IO = {
   base: string;
@@ -100,6 +100,7 @@ export class CaseNotices {
     }
   }
   private async milestone(job: Job, j: Judgment, previous?: CaseMilestone): Promise<CaseMilestone> {
+    if (j.entryIssue) return {milestone:j.milestone, status:"Ineligible entry", entryIssue:j.entryIssue};
     const tx = j.tx ?? previous?.tx ?? await this.io.id(j);
     if (!tx) return { milestone: j.milestone, status: "Awaiting jury" };
     if (j.bradburyPhase !== 3) {
@@ -139,7 +140,7 @@ export class CaseNotices {
     const previous: LiveCase | undefined = saved ? JSON.parse(String(saved.body)) : undefined;
     if (!job.evidence && job.phase !== "tracked" && job.phase !== "window_closed" && !previous) return;
     // Older settled jobs can predate live pages. Backfill the jury without messaging past participants.
-    const legacy = job.phase === "settled" && job.judgments.length > 0 && job.judgments.every(j => j.tx && j.result);
+    const legacy = job.phase === "settled" && job.judgments.length > 0 && job.judgments.every(j => j.entryIssue || (j.tx && j.result));
     if (legacy && !previous) this.journal.db.prepare("INSERT OR IGNORE INTO archived_case_backfills VALUES(?)").run(job.id);
     const archive = legacy && (job.judgments.every(j => !j.bradburyPhase) ||
       Boolean(this.journal.db.prepare("SELECT 1 FROM archived_case_backfills WHERE task=?").get(job.id)));
@@ -182,7 +183,7 @@ export class CaseNotices {
     const link = this.io.base + "/case?network=" + settlementNetwork + "&task=" + job.id;
     const ref = "\n\nLive case: " + link;
     const tag = "Internet Court · ";
-    if (job.phase === "evaluating") this.mail(job, "invite:" + job.evidence.submitTx, tag + "follow your case", appealGuide + ref);
+    if (job.phase === "evaluating" && job.judgments.some(j => !j.entryIssue)) this.mail(job, "invite:" + job.evidence.submitTx, tag + "follow your case", appealGuide + ref);
     for (const m of milestones) {
       if (!m.tx || m.refreshPending) continue;
       const details = "\nMilestone: " + m.milestone + "\nBradbury ruling ID: " + m.tx + ref;

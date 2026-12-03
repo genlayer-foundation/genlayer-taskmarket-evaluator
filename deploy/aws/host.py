@@ -65,6 +65,9 @@ def valid_jury_fields(item):
     return True
 
 
+BOUNTY_ENTRY_ISSUES = {"Entry exceeds the 48 KiB text limit.", "Entry contains an unsupported file type.",
+                      "Entry contains a file that is not valid UTF-8."}
+
 TRANSFER_ROLES = {"worker", "buyer_refund", "project_refund", "evaluator_fee", "returned_evaluator_fee", "worker_rejection_fee"}
 
 
@@ -140,9 +143,11 @@ def serve_cases(bucket, network, socket_path):
                             ("winner" in b and not re.fullmatch(r"0x[0-9a-f]{40}", b["winner"]))):
                         return self.send_error(400)
                 for item in record["milestones"]:
-                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "score", "refreshPending", "rounds", "history", "quote", "juryStale", "quoteStale"} or
+                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "entryIssue", "score", "refreshPending", "rounds", "history", "quote", "juryStale", "quoteStale"} or
                             not valid_jury_fields(item) or
                             ("refreshPending" in item and item["refreshPending"] is not True) or
+                            ("entryIssue" in item and ("bounty" not in record or item.get("entryIssue") not in BOUNTY_ENTRY_ISSUES
+                             or "entryTx" not in item or "tx" in item or "result" in item or item.get("status") != "Ineligible entry")) or
                             ("entryTx" in item and not re.fullmatch(r"0x[0-9a-f]{64}", item["entryTx"])) or
                             ("score" in item and (type(item["score"]) is not int or not 0 <= item["score"] <= 100)) or
                             ("bradburyPhase" in item and item["bradburyPhase"] not in (2, 3)) or
@@ -301,6 +306,8 @@ def receipt_feed(database, chain=42431):
             ruling = {"milestone": key, "rubric": terms["rubric"], "priceUnits": terms["awardUnits"]}
             if j.get("entryTx"):
                 ruling["entryTx"] = j["entryTx"]
+                if row.get("mode") == "bounty" and not j.get("tx") and j.get("entryIssue") in BOUNTY_ENTRY_ISSUES:
+                    ruling["entryIssue"] = j["entryIssue"]
                 if j.get("result"):
                     ruling["score"] = j["result"]["score"]
             if terms.get("webDomains"):
@@ -315,7 +322,7 @@ def receipt_feed(database, chain=42431):
             row["rulings"].append(ruling)
         if job["phase"] == "window_closed":
             closed.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
-        elif not row["rulings"] or not all("result" in ruling for ruling in row["rulings"]):
+        elif not row["rulings"] or not all("result" in ruling or "entryIssue" in ruling for ruling in row["rulings"]):
             in_progress.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
         elif job["phase"] == "settled" and job.get("requesterResolution"):
             receipt = job["requesterResolution"]
@@ -330,7 +337,10 @@ def receipt_feed(database, chain=42431):
         else:
             verdict = (job.get("decision") or {}).get("verdict")
             if verdict is None:
-                outcomes = {j["result"]["verdict"] for j in judgments}
+                if all("entryIssue" in r for r in row["rulings"]):
+                    in_progress.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
+                    continue
+                outcomes = {j["result"]["verdict"] for j in judgments if j.get("result")}
                 verdict = "error" if "error" in outcomes else "needs_review" if "needs_review" in outcomes else "finalized"
             unsettled.append(dict(row, updatedAt=job["updated"], verdict=verdict, rewardUnits=job["agreement"]["rewardUnits"]))
     return {"version": 1, "evaluations": evaluations, "unsettled": unsettled, "inProgress": in_progress, "closed": closed,

@@ -111,7 +111,14 @@ export type Evidence = {
   manifest: string;
   files: { name: string; keccak256: Hash; text: string }[];
 };
+export const bountyEntryIssues = {
+  size: "Entry exceeds the 48 KiB text limit.",
+  media: "Entry contains an unsupported file type.",
+  encoding: "Entry contains a file that is not valid UTF-8.",
+} as const;
+export type BountyEntryIssue = typeof bountyEntryIssues[keyof typeof bountyEntryIssues];
 export type Judgment = {
+  entryIssue?: BountyEntryIssue;
   milestone: string;
   entryTx?: Hash;
   bradburyPhase?: 3;
@@ -199,15 +206,33 @@ export function decide(job: Job): Decision {
       new Set(entries.map(e => e.submitTx)).size !== entries.length)
     throw new Review("Incomplete bounty entry judgments");
   const prize = job.agreement.milestones[0];
-  const decisions = entries.map((e, i) => {
+  const decisions: Decision[] = [];
+  const exclusions = [];
+  let best: Decision | undefined;
+  let winningEntry: Hash | undefined;
+  for (const [i,e] of entries.entries()) {
     const j = job.judgments[i];
     if (j.entryTx !== e.submitTx) throw new Review("Bounty ruling belongs to a different entry");
-    return decideMilestones({...job, evidence:e, judgments:[{...j, milestone:prize.id}]});
-  });
-  // Entries are frozen in chain order. Retain the earliest entry on equal scores.
-  const best = decisions.reduce((a,b) => b.score > a.score ? b : a);
-  return {...best, ...(best.verdict === "approve" && {winningEntry: entries[decisions.indexOf(best)].submitTx}),
-    evidenceHash:commitment({policy:"highest-passing-score/v1", decisions})};
+    if (j.entryIssue) {
+      if (!Object.values(bountyEntryIssues).includes(j.entryIssue) || e.files.length || j.tx || j.result || j.signed || j.evmTx || j.contract)
+        throw new Review("Inconsistent bounty entry exclusion");
+      exclusions.push({evidence:e, reason:j.entryIssue});
+      continue;
+    }
+    const decision = decideMilestones({...job, evidence:e, judgments:[{...j, milestone:prize.id}]});
+    decisions.push(decision);
+    // Frozen entries are in tie-breaking order. Equal scores retain the earlier entry.
+    if (!best || decision.score > best.score) {
+      best = decision;
+      winningEntry = e.submitTx;
+    }
+  }
+  // Keep the commitment of previously enrolled, fully judged bounties byte-for-byte identical.
+  const evidenceHash = exclusions.length
+    ? commitment({policy:"highest-passing-score/entry-eligibility-v1", agreement:job.agreement, decisions, exclusions})
+    : commitment({policy:"highest-passing-score/v1", decisions});
+  if (!best) return {verdict:"reject", worker:zeroAddress, awardUnits:"0", score:0, confidence:1000, evidenceHash};
+  return {...best, ...(best.verdict === "approve" && {winningEntry}), evidenceHash};
 }
 function decideMilestones(job: Job): Decision {
   const { agreement, judgments, evidence } = job;

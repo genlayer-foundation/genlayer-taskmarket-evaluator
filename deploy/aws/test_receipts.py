@@ -105,6 +105,24 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertEqual(feed["closed"][0]["phase"],"window_closed")
         self.assertFalse(feed["inProgress"] or feed["evaluations"])
 
+    def test_ineligible_bounty_entries_have_public_reasons_without_fabricated_rulings(self):
+        self.job["agreement"]["mode"] = "bounty"
+        entry = {"milestone":"Entry 1", "entryTx":"0x"+"1"*64, "entryIssue":"Entry contains an unsupported file type."}
+        self.job["judgments"] = [entry]
+        self.job["decision"]["verdict"] = "reject"
+        self.job["settlement"]["kind"] = "refund"
+        self.save("all-excluded", self.job)
+        row, = host.receipt_feed(self.db)["evaluations"]
+        self.assertEqual(row["rulings"][0]["entryIssue"], entry["entryIssue"])
+        self.assertNotIn("result", row["rulings"][0])
+        self.assertNotIn("tx", row["rulings"][0])
+        self.assertEqual(row["settlementKind"], "refund")
+        self.job.update(phase="evaluating")
+        del self.job["decision"], self.job["settlement"]
+        self.db.execute("DELETE FROM jobs")
+        self.save("all-excluded", self.job)
+        self.assertEqual(len(host.receipt_feed(self.db)["inProgress"]), 1)
+
     def test_retries_upload_then_publishes_only_when_records_change(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(host, "ROOT", Path(directory)), \
                 patch.object(host, "command") as upload:

@@ -51,8 +51,8 @@ export function juryStage(phase, milestones, submissionClosedAt) {
   if (phase === "expired" || phase === "cancelled") return phase;
   if (phase === "review" || phase === "disputed") return "paused";
   if (phase === "tracked" && !milestones.some(m => m.tx)) return "enrolled";
+  if (milestones.length && milestones.every(m => m.status === "Finalized" || m.entryIssue)) return "finalizing";
   if (!milestones.some(m => m.tx)) return "submitted";
-  if (milestones.length && milestones.every(m => m.status === "Finalized")) return "finalizing";
   return "judging";
 }
 

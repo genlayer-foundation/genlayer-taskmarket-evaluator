@@ -8,6 +8,8 @@ import {
   digest,
   hash,
   Review,
+  bountyEntryIssues,
+  type BountyEntryIssue,
   type Evidence,
   type Job,
 } from "./model.js";
@@ -124,7 +126,10 @@ export async function collectEvidence(
   const t = await validatedTask(job, source.requester, source.evaluator);
   if (t.claimedBy !== source.worker) throw new Review("Assigned claim worker differs from the chain");
   const submission = await currentClaimSubmission(job.id,source.worker,source.deliverable);
-  return readSubmission(job, t, submission, source, await verify(submission.submitTxHash));
+  const entry = await readSubmission(job, t, submission, source, await verify(submission.submitTxHash));
+  if (entry.entryIssue) throw new Review(entry.entryIssue === bountyEntryIssues.size
+    ? "Submission exceeds text budget" : "Unsupported submission media type");
+  return entry;
 }
 export async function currentClaimSubmission(id:Job["id"], worker:Source["worker"], deliverable:Source["deliverable"]) {
   const rows = await submissions(id);
@@ -164,7 +169,7 @@ export async function collectBounty(job: Job, requester: Source["requester"], ev
   if (BigInt(rows.length) !== count) throw new Error("Waiting for all active bounty submissions to be indexed");
   if (new Set(rows.map(row => row.submitTxHash)).size !== rows.length)
     throw new Review("Duplicate submission transaction in the bounty index");
-  const entries: Evidence[] = [];
+  const entries: (Evidence & {entryIssue?: BountyEntryIssue})[] = [];
   for (const row of rows) {
     if (row.workerAddress === requester || row.workerAddress === evaluator || await rejected(row.workerAddress))
       throw new Review("Ineligible worker in the bounty entry list");
@@ -174,34 +179,12 @@ export async function collectBounty(job: Job, requester: Source["requester"], ev
   return entries.sort((a,b) => a.submitBlock === b.submitBlock ? a.submitTx.localeCompare(b.submitTx) :
     BigInt(a.submitBlock) < BigInt(b.submitBlock) ? -1 : 1);
 }
-async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>>, sub: z.infer<typeof subSchema>, source: Source, block: bigint): Promise<Evidence> {
+async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>>, sub: z.infer<typeof subSchema>, source: Source, block: bigint): Promise<Evidence & {entryIssue?: BountyEntryIssue}> {
   const raw = await bytes(endpoint(job.id + "/submissions/" + sub.id + "/manifest"), 32000);
   if (keccak256(raw) !== source.deliverable) throw new Review("Manifest differs from Tempo commitment");
   const manifest = textDecoder.decode(raw);
   const entries = manifestSchema.parse(JSON.parse(manifest)).artifacts;
-  if (entries.reduce((sum, e) => sum + e.sizeBytes, 0) > MAX_TEXT)
-    throw new Review("Submission exceeds text budget");
-  const files: Evidence["files"] = [];
-  for (const e of entries) {
-    if (!/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType))
-      throw new Review("Unsupported submission media type");
-    const a = sub.artifacts.find(
-      (x) => x.displayOrder === e.displayOrder && x.keccak256Hash === e.keccak256Hash,
-    );
-    if (!a) throw new Review("Artifact missing from the submitted manifest");
-    const link = z
-      .object({ previewUrl: z.string() })
-      .parse(await json(job.id + "/artifacts/" + a.id + "/preview"));
-    const data = await bytes(previewLocation(link.previewUrl), e.sizeBytes);
-    if (
-      data.length !== e.sizeBytes ||
-      keccak256(data) !== e.keccak256Hash ||
-      sha256(data).slice(2) !== e.sha256Hash.replace(/^0x/, "").toLowerCase()
-    )
-      throw new Review("Downloaded artifact differs from the submitted bytes");
-    files.push({ name: e.fileName, keccak256: e.keccak256Hash, text: textDecoder.decode(data) });
-  }
-  return {
+  const evidence: Omit<Evidence,"files"> = {
     chainId,
     diamond,
     taskId: job.id,
@@ -212,6 +195,42 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>
     submitTx: sub.submitTxHash,
     submitBlock: String(block),
     manifest,
-    files,
   };
+  const artifacts = entries.map(e => {
+    const a = sub.artifacts.find(x => x.displayOrder === e.displayOrder && x.keccak256Hash === e.keccak256Hash);
+    if (!a) throw new Review("Artifact missing from the submitted manifest");
+    return a;
+  });
+  if (job.agreement.mode === "bounty" && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
+    throw new Review("Public artifact index differs from the submitted manifest");
+  let entryIssue: BountyEntryIssue | undefined;
+  if (entries.reduce((sum, e) => sum + e.sizeBytes, 0) > MAX_TEXT) entryIssue = bountyEntryIssues.size;
+  else if (entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType)))
+    entryIssue = bountyEntryIssues.media;
+  // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
+  if (entryIssue) return {...evidence, files:[], entryIssue};
+  const files: Evidence["files"] = [];
+  for (const [i,e] of entries.entries()) {
+    const a = artifacts[i];
+    const link = z
+      .object({ previewUrl: z.string() })
+      .parse(await json(job.id + "/artifacts/" + a.id + "/preview"));
+    const data = await bytes(previewLocation(link.previewUrl), e.sizeBytes);
+    if (
+      data.length !== e.sizeBytes ||
+      keccak256(data) !== e.keccak256Hash ||
+      sha256(data).slice(2) !== e.sha256Hash.replace(/^0x/, "").toLowerCase()
+    )
+      throw new Review("Downloaded artifact differs from the submitted bytes");
+    let text: string;
+    try {
+      text = textDecoder.decode(data);
+    } catch (error) {
+      if (!(error instanceof TypeError) || job.agreement.mode !== "bounty") throw error;
+      entryIssue = bountyEntryIssues.encoding;
+      continue; // Check the remaining artifact receipts and bytes before recording an exclusion.
+    }
+    files.push({ name: e.fileName, keccak256: e.keccak256Hash, text });
+  }
+  return {...evidence, files: entryIssue ? [] : files, ...(entryIssue && {entryIssue})};
 }
