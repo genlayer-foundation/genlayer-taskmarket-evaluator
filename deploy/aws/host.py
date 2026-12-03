@@ -2,6 +2,7 @@
 """Bootstrap the evaluator's two credentials and monitor its local SQLite database."""
 import datetime
 import hashlib
+from contextlib import closing
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
 import json
@@ -415,6 +416,56 @@ def worker_has_lock(root):
         db.close()
 
 
+def assignment_scan_lag(database, chain):
+    row = database.execute("""
+        SELECT next_block FROM assignment_scans AS s
+        JOIN assignment_worker AS w ON w.wallet = s.wallet WHERE w.id = 1
+    """).fetchone()
+    if not row:
+        raise ValueError("The active wallet has no forward scan cursor")
+    endpoint = "https://rpc.tempo.xyz" if chain == 4217 else "https://rpc.moderato.tempo.xyz"
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_getBlockByNumber", "params": ["finalized", False]}
+    request = urllib.request.Request(endpoint, data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json", "User-Agent": "InternetCourt-Monitor/1.0"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        number = json.load(response)["result"]["number"]
+    if not isinstance(number, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", number):
+        raise ValueError("Invalid finalized block number")
+    lag = int(number, 16) - (row[0] - 1)
+    if lag < 0:
+        raise ValueError("Finalized head is behind the saved cursor")
+    return lag
+
+
+def oldest_pending_publication(database):
+    oldest, = database.execute("SELECT MIN(since_ms) FROM pending_case_publications").fetchone()
+    if oldest is None:
+        return 0
+    now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+    return max(0, (now_ms - oldest) // 1000)
+
+
+def progress_metrics(root, chain):
+    network = "tempo-mainnet" if chain == 4217 else "tempo-testnet"
+    dimensions = [{"Name": "Service", "Value": SERVICE}, {"Name": "Network", "Value": network}]
+    metrics = []
+    try:
+        with closing(sqlite3.connect((root / "state/taskmarket.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA application_id").fetchone()[0] != chain:
+                raise ValueError("Journal belongs to a different Tempo network")
+            for name, unit, read in (
+                    ("OldestPendingCasePublicationSeconds", "Seconds", lambda: oldest_pending_publication(db)),
+                    ("AssignmentScanLagBlocks", "Count", lambda: assignment_scan_lag(db, chain))):
+                try:
+                    metrics.append({"MetricName": name, "Value": read(), "Unit": unit, "Dimensions": dimensions})
+                except (sqlite3.Error, OSError, HTTPException, ValueError, TypeError, KeyError) as error:
+                    # The alarm treats missing samples as breaching. Preserve independent measurements.
+                    print(f"{network} {name} unavailable: {error}", file=sys.stderr)
+    except (sqlite3.Error, ValueError) as error:
+        print(f"{network} progress metrics unavailable: {error}", file=sys.stderr)
+    return metrics
+
+
 def monitor(bucket):
     healthy, attention = 0, 0
     try:
@@ -449,6 +500,8 @@ def monitor(bucket):
         metrics = [{"MetricName": name, "Value": value, "Unit": "Count",
                     "Dimensions": [{"Name": "Service", "Value": SERVICE}]}
                    for name, value in (("Healthy", healthy), ("NeedsAttention", attention))]
+        for root, chain, _, _, _ in deployments:
+            metrics.extend(progress_metrics(root, chain))
         command("aws", "cloudwatch", "put-metric-data", "--namespace", "GenLayer/Taskmarket",
                 "--metric-data", json.dumps(metrics))
     if not healthy:

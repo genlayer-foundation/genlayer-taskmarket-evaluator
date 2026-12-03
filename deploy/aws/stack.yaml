@@ -12,7 +12,13 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional issued ACM certificate in us-east-1 covering taskmarket.internetcourt.org.
+  MonitorMainnet:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Enable mainnet progress alarms when the host also monitors the mainnet worker.
 Conditions:
+  HasMainnetMonitor: !Equals [!Ref MonitorMainnet, 'true']
   HasSiteCertificate: !Not [!Equals [!Ref SiteCertificateArn, '']]
 Resources:
   Images:
@@ -251,6 +257,64 @@ Resources:
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
+  TestnetScanProgress:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-tempo-testnet-scan-lag'
+      Namespace: GenLayer/Taskmarket
+      MetricName: AssignmentScanLagBlocks
+      Dimensions: [{Name: Service, Value: !Ref AWS::StackName}, {Name: Network, Value: tempo-testnet}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: []
+  TestnetCasePublication:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-tempo-testnet-case-publication'
+      Namespace: GenLayer/Taskmarket
+      MetricName: OldestPendingCasePublicationSeconds
+      Dimensions: [{Name: Service, Value: !Ref AWS::StackName}, {Name: Network, Value: tempo-testnet}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 120
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: []
+  MainnetScanProgress:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasMainnetMonitor
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-tempo-mainnet-scan-lag'
+      Namespace: GenLayer/Taskmarket
+      MetricName: AssignmentScanLagBlocks
+      Dimensions: [{Name: Service, Value: !Ref AWS::StackName}, {Name: Network, Value: tempo-mainnet}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: []
+  MainnetCasePublication:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasMainnetMonitor
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-tempo-mainnet-case-publication'
+      Namespace: GenLayer/Taskmarket
+      MetricName: OldestPendingCasePublicationSeconds
+      Dimensions: [{Name: Service, Value: !Ref AWS::StackName}, {Name: Network, Value: tempo-mainnet}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 120
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: []
 Outputs:
   PublicSite:
     Value: !If [HasSiteCertificate, 'https://taskmarket.internetcourt.org', !Sub 'https://${ReceiptDistribution.DomainName}']

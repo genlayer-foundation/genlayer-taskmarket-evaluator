@@ -70,9 +70,21 @@ export class CaseNotices {
   private reasons = new Map<string, NonNullable<LiveRuling["result"]>>();
   constructor(private journal: Journal, private io: IO) {
     journal.db.exec(`CREATE TABLE IF NOT EXISTS live_cases (task TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS pending_case_publications (task TEXT PRIMARY KEY, since_ms INTEGER NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS queue_first_case_publication AFTER INSERT ON jobs
+        WHEN json_extract(NEW.record,'$.scenario') IS NULL AND json_extract(NEW.record,'$.phase') IN ('tracked','window_closed')
+        BEGIN
+          INSERT OR IGNORE INTO pending_case_publications VALUES(NEW.id, CAST(strftime('%s','now') AS INTEGER)*1000);
+        END;
       CREATE TABLE IF NOT EXISTS archived_case_backfills (task TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS notice_deliveries (task TEXT, event TEXT, wallet TEXT, PRIMARY KEY(task,event,wallet));
       CREATE TABLE IF NOT EXISTS notice_skips (task TEXT, event TEXT, wallet TEXT, PRIMARY KEY(task,event,wallet));`);
+    // Include cases enrolled before this worker version installed the trigger.
+    journal.db.prepare(`INSERT OR IGNORE INTO pending_case_publications
+      SELECT j.id, COALESCE(CAST(strftime('%s',json_extract(j.record,'$.updated')) AS INTEGER)*1000, ?)
+      FROM jobs AS j LEFT JOIN live_cases AS l ON l.task=j.id
+      WHERE l.task IS NULL AND json_extract(j.record,'$.scenario') IS NULL
+        AND json_extract(j.record,'$.phase') IN ('tracked','evaluating','ready','appealing','window_closed')`).run(this.io.now());
   }
   private handled(task: string, event: string, wallet: string) {
     return !!this.journal.db.prepare(
@@ -137,8 +149,9 @@ export class CaseNotices {
   async update(job: Job) {
     if (job.scenario) return;
     const saved = this.journal.db.prepare("SELECT body FROM live_cases WHERE task=?").get(job.id);
+    const pending = this.journal.db.prepare("SELECT 1 FROM pending_case_publications WHERE task=?").get(job.id);
     const previous: LiveCase | undefined = saved ? JSON.parse(String(saved.body)) : undefined;
-    if (!job.evidence && job.phase !== "tracked" && job.phase !== "window_closed" && !previous) return;
+    if (!job.evidence && job.phase !== "tracked" && job.phase !== "window_closed" && !previous && !pending) return;
     // Older settled jobs can predate live pages. Backfill the jury without messaging past participants.
     const legacy = job.phase === "settled" && job.judgments.length > 0 && job.judgments.every(j => j.entryIssue || (j.tx && j.result));
     if (legacy && !previous) this.journal.db.prepare("INSERT OR IGNORE INTO archived_case_backfills VALUES(?)").run(job.id);
@@ -147,7 +160,7 @@ export class CaseNotices {
     const settlement=publicSettlement(job);
     const projectFunding=job.project && {projectId:job.project.id,tx:job.project.fundingTx};
     if (job.evidence && ["settled","disputed","review"].includes(job.phase)) {
-      if (!previous && !archive && !settlement && !job.nativeDispute) return;
+      if (!previous && !pending && !archive && !settlement && !job.nativeDispute) return;
       const recipients = participants(job);
       const complete = previous?.milestones.every(m => {
         if (!m.tx) return true;
@@ -157,7 +170,7 @@ export class CaseNotices {
         return m.status === "Canceled" || (m.status === "Finalized" &&
           (!m.result || recipients.every(w => this.handled(job.id, "final:" + m.tx, w))));
       });
-      if (previous?.phase === job.phase && previous.evaluatorVerdict === job.decision?.verdict && complete && JSON.stringify(previous.settlement) === JSON.stringify(settlement) &&
+      if (!pending && previous?.phase === job.phase && previous.evaluatorVerdict === job.decision?.verdict && complete && JSON.stringify(previous.settlement) === JSON.stringify(settlement) &&
           JSON.stringify(previous.nativeDispute) === JSON.stringify(job.nativeDispute) &&
           JSON.stringify(previous.marketAppeal) === JSON.stringify(job.marketAppeal) &&
           JSON.stringify(previous.projectFunding) === JSON.stringify(projectFunding)) return;
@@ -175,9 +188,16 @@ export class CaseNotices {
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,
         winningEntry:job.decision?.winningEntry, winner:job.decision?.verdict === "approve" ? job.decision.worker : undefined}}) };
     const body = JSON.stringify(record);
-    if (body !== saved?.body) {
+    if (body !== saved?.body || pending) {
+      this.journal.db.prepare("INSERT OR IGNORE INTO pending_case_publications VALUES(?,?)").run(job.id,this.io.now());
       await this.io.publish(record);
-      this.journal.db.prepare("INSERT OR REPLACE INTO live_cases VALUES(?,?)").run(job.id,body);
+      const db = this.journal.db;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare("INSERT OR REPLACE INTO live_cases VALUES(?,?)").run(job.id,body);
+        db.prepare("DELETE FROM pending_case_publications WHERE task=?").run(job.id);
+        db.exec("COMMIT");
+      } catch (error) { db.exec("ROLLBACK"); throw error; }
     }
     if (!job.evidence || archive || (job.phase === "settled" && job.completedAt)) return;
     const link = this.io.base + "/case?network=" + settlementNetwork + "&task=" + job.id;

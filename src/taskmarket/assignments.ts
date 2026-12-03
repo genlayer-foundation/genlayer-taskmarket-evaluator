@@ -17,6 +17,7 @@ export class Assignments {
   constructor(private journal: Journal, private wallet: Address, private io = ports) {
     journal.db.exec(`
       CREATE TABLE IF NOT EXISTS assignment_scans (wallet TEXT PRIMARY KEY, first_block INTEGER NOT NULL, next_block INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS assignment_worker (id INTEGER PRIMARY KEY CHECK(id=1), wallet TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS assignment_queue (wallet TEXT NOT NULL, task TEXT NOT NULL, retry_at INTEGER NOT NULL DEFAULT 0,
         reason TEXT, PRIMARY KEY(wallet,task));
       CREATE TABLE IF NOT EXISTS assignment_public_issues (task TEXT PRIMARY KEY, code TEXT NOT NULL, checked_at INTEGER NOT NULL);
@@ -24,6 +25,8 @@ export class Assignments {
     const db = journal.db;
     db.exec("BEGIN IMMEDIATE");
     try {
+      // Old wallets retain their cursors for recovery. The host monitors only the signing worker's cursor.
+      db.prepare("INSERT INTO assignment_worker VALUES(1,?) ON CONFLICT(id) DO UPDATE SET wallet=excluded.wallet WHERE wallet!=excluded.wallet").run(wallet);
       const migration = db.prepare("INSERT OR IGNORE INTO assignment_migrations VALUES(?,?)").run(wallet,"public-eligibility-v1");
       // Reassess older held postings under the new rules through the normal bounded queue.
       if (migration.changes) db.prepare("UPDATE assignment_queue SET retry_at=0 WHERE wallet=? AND retry_at>0").run(wallet);
