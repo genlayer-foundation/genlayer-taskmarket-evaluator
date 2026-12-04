@@ -60,7 +60,7 @@ describe("recovering legacy project enrollments",()=>{
     "password protection":f=>{f.t.hasAccessPassword=true;},
     "price or hook protection":f=>{f.s.transformingHook=true;},
     "fee added":f=>{f.s.task.feeBps=1;},
-    "stake added":f=>{f.s.task.stakeRequired=true;},
+    "evaluator stake added":f=>{f.s.config.evaluatorStake=1n;},
     "onchain verdict issued":f=>{f.s.verdict.issued=true;},
     "expired review window":f=>{f.s.now=86400001;},
     "receipt not verified":f=>{f.io.submissionBlock.mockRejectedValue(new Review("Unverified receipt"));},

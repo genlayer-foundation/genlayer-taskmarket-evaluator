@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import {describe,it,expect,vi} from "vitest";
 import {encodeAbiParameters,encodeEventTopics,encodeFunctionData,parseAbi,TransactionReceiptNotFoundError,zeroAddress,type Hash,type Address,type TransactionReceipt} from "viem";
 import {chainId,diamond,ousd,digest,type Job} from "./model.js";
-import {verifySettlement} from "./settlementProof.js";
+import {proofEvents,verifySettlement} from "./settlementProof.js";
 import {verifyPublicProject,verifyProjectFunding, type ChainProject} from "./projects.js";
 import {appealRecord,resolvedBy,observeDispute,settlementCall} from "./nativeDisputes.js";
 import {advance,type Ports} from "./engine.js";
@@ -85,6 +85,46 @@ describe("revision 31 settlement evidence",()=>{
       expect(()=>verifySettlement(job(),{...r,logs})).toThrow();
     }
   });
+  const units=(amount:bigint)=>encodeAbiParameters([{type:"uint256"}],[amount]);
+  function stakeLog(name:"StakeReturned"|"StakeForfeited", amount=100000n, claimant:Address=worker, taskId:Hash=id) {
+    return {address:diamond,topics:encodeEventTopics({abi:proofEvents,eventName:name,args:{taskId,worker:claimant}}),
+      data:units(amount)} as unknown as TransactionReceipt["logs"][number];
+  }
+  function release(amount:bigint) {
+    return {address:diamond,topics:encodeEventTopics({abi:proofEvents,eventName:"EscrowReleased",args:{taskId:id}}),
+      data:units(amount)} as unknown as TransactionReceipt["logs"][number];
+  }
+  it("verifies the separate stake return on a partial award and excludes it from earnings",()=>{
+    const r=fixture("split-payout"), j=job();
+    j.workerStake={units:"100000",penaltyTo:"protocol"};
+    const base=r.logs.filter(log=>log.topics[0]!==release(0n).topics[0]);
+    const returned=stakeLog("StakeReturned"), paid=transfer(worker,100000n);
+    const check=(...extra:typeof base)=>verifySettlement(j,{...r,logs:[...base,...extra]});
+    expect(check(release(1100000n),returned,paid)).toMatchObject({units:"700000",transfers:[
+      {role:"worker",units:"700000"},{role:"buyer_refund",units:"300000"},{role:"worker_stake_return",recipient:worker,units:"100000"}]});
+    for (const bad of [[],[paid],[returned],[returned,returned,paid],[stakeLog("StakeForfeited"),paid],
+      [stakeLog("StakeReturned",99999n),paid],[stakeLog("StakeReturned",100000n,buyer),paid],
+      [stakeLog("StakeReturned",100000n,worker,projectId),paid],[returned,transfer(buyer,100000n)],
+      [returned,paid,paid],[returned,paid,release(1000000n)]]) expect(()=>check(...bad)).toThrow();
+  });
+  it.each(["requester","protocol","project"] as const)("verifies a rejected worker's stake routed to the %s",route=>{
+    const j=job(),r=fixture("split-payout");
+    j.decision={...j.decision!,verdict:"reject",awardUnits:"0"};
+    j.workerStake={units:"100000",penaltyTo:route==="protocol"?"protocol":"requester"};
+    if (route==="project") j.project={...project,fundingTx:digest("fund")};
+    const destination=route==="project"?pool:route==="protocol"?evaluator:buyer;
+    const cancelled={address:diamond,topics:encodeEventTopics({abi:proofEvents,eventName:"TaskCancelled",args:{taskId:id,requester:buyer}}),
+      data:units(1000000n)} as unknown as TransactionReceipt["logs"][number];
+    const credit=(n:bigint)=>({address:diamond,topics:encodeEventTopics({abi:proofEvents,eventName:"ProjectRefunded",args:{taskId:id,projectId:77n}}),
+      data:units(n)}) as unknown as TransactionReceipt["logs"][number];
+    const logs=[release(1100000n),cancelled,transfer(j.project?.pool??buyer,1000000n),stakeLog("StakeForfeited"),transfer(destination,100000n)];
+    if (j.project) logs.push(credit(1000000n),credit(100000n));
+    const check=(proof:typeof logs,protocol?:Address)=>verifySettlement(j,{...r,logs:proof},undefined,protocol);
+    expect(check(logs,evaluator)).toMatchObject({kind:"refund",units:"1000000",transfers:[
+      {role:j.project?"project_refund":"buyer_refund"},{role:"worker_stake_forfeit",recipient:destination,units:"100000"}]});
+    expect(()=>check(logs.slice(0,-1),evaluator)).toThrow();
+    if (route==="protocol") expect(()=>check(logs,buyer)).toThrow();
+  });
   it("matches project refunds to their token transfer and the correct pool credit, including a returned fee when a resolver changes the award",()=>{
     const r=fixture("split-payout"),j=job();
     j.project={...project,fundingTx:digest("funding")};j.agreement.evaluatorFeeBps=500;
@@ -111,7 +151,8 @@ describe("verified public project membership",()=>{
   const io:NonNullable<Parameters<typeof verifyPublicProject>[2]>={receipt:async()=>funding,membership:async()=>({project:{chainId,projectId:77,owner:project.owner},createdBy:project.creator,operator:null})};
   it("validates the live project 77 funding, creator, escrow and anonymous public membership",async()=>{
     expect(await verifyPublicProject(t,project,io)).toMatchObject({id:"77",pool,fundingTx:funding.transactionHash});
-    for (const modified of [{...project,booked:999999n},{...project,id:"78"},{...project,pool:worker as Address},{...project,creator:worker as Address}])
+    await expect(verifyPublicProject(t,{...project,booked:1100000n,workerStake:100000n},io)).resolves.toMatchObject({id:"77"});
+    for (const modified of [{...project,workerStake:100000n},{...project,booked:999999n},{...project,id:"78"},{...project,pool:worker as Address},{...project,creator:worker as Address}])
       await expect(verifyPublicProject(t,modified,io)).rejects.toThrow();
     await expect(verifyPublicProject({...t,taskVisibility:"private"},project,io)).rejects.toThrow();
     await expect(verifyPublicProject({...t,projectId:null},project,io)).rejects.toThrow();

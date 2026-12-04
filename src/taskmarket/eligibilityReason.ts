@@ -2,7 +2,7 @@ export const eligibilityReasons = {
   mode: ["Unsupported task mode", "Choose a single-worker claim or a winner-take-all bounty."],
   visibility: ["Public evidence required", "Choose public visibility for the brief and submissions, with password protection off, when creating the posting."],
   submissions: ["Public submissions required", "Choose public submissions when creating a new posting. Taskmarket fixes submission visibility at creation."],
-  stake: ["Stake required by this posting", "Use a posting with zero worker and evaluator stake."],
+  stake: ["Unsupported stake settings", "Worker stakes are supported on claims. Set the evaluator stake to zero."],
   fees: ["Fee changes the available award", "Set the platform and evaluator fee rates to zero. Taskmarket action fees are separate."],
   hook: ["A hook can change the award", "Remove hooks that change the jury’s award before posting."],
   requester: ["Evaluator is also the requester", "Post from a separate buyer wallet and choose Internet Court as evaluator."],

@@ -21,7 +21,7 @@ form.addEventListener("submit", async event => {
     const {previewPosting} = await import("./eligibility-policy.mjs?network=" + network);
     if (current !== revision) return;
     const preview = previewPosting({mode:values.get("mode"), publicEvidence:!values.has("private"),
-      staked:values.has("stake"), hasFees:values.has("fees"), transformingHook:values.has("hook"),
+      workerStake:values.has("workerStake"), evaluatorStake:values.has("evaluatorStake"), hasFees:values.has("fees"), transformingHook:values.has("hook"),
       selfAssigned:values.has("self")}, values.get("brief"), values.get("reward").trim());
     if (!preview.eligible) {
       const [title, nextStep] = eligibilityReasons[preview.code];
@@ -40,6 +40,7 @@ form.addEventListener("submit", async event => {
       node("p", values.has("project")
         ? "Choose Internet Court on the task, or set its wallet under Manage this project → Project reviewer for future tasks. After posting, Internet Court verifies the public project, owner or operator, and a single funding receipt for the full reward."
         : "Select Internet Court under “Who checks the work” when you post."));
+    if (values.has("workerStake")) result.append(node("p", "The worker funds the stake when claiming. A positive jury award returns it to the worker. A zero award sends it to the task’s penalty recipient."));
   } catch {
     if (current === revision) result.replaceChildren(node("p", "The check could not load. Please try again."));
   }

@@ -56,7 +56,7 @@ describe("finalized assignment pickup",()=>{
     const db=new Journal(join(dir,"journal"));
     const wallet=fixtureAddress("1"),buyer=fixtureAddress("2"),id=digest("ordinary"),pending=digest("later"),foreign=digest("foreign"),hidden=digest("hidden");
     let head=250000n, now=0;
-    const chainState=(task:string)=>({task:{id:task,requester:buyer,mode:claimMode,status:0,reward:post.reward,feeBps:0,stakeAmount:0n,stakeRequired:false},
+    const chainState=(task:string)=>({task:{id:task,requester:buyer,mode:claimMode,status:0,reward:post.reward,feeBps:0,stakeAmount:0n,stakeRequired:task===id},
       config:{evaluator:task===foreign?buyer:wallet,evaluatorStake:0n,evaluatorFeeBps:0},verdict:{issued:false},transformingHook:false}) as MarketState;
     const io={finalizedHeight:async()=>head,now:()=>now,state:vi.fn(async task=>chainState(task)),
       assignedTasks:vi.fn(async (_wallet,from,to)=>from===150001n?[pending,id,foreign,hidden]:[]),

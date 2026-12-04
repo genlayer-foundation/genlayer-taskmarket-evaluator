@@ -74,7 +74,7 @@ export class Assignments {
     const project = await verifyPublicProjectScope(t,s.project);
     try {
       if (t.submissionVisibility !== "public") throw new UnsupportedPosting("submissions");
-      checkSettings({mode:t.mode, publicEvidence:true, staked:Boolean(s.task.stakeRequired || s.task.stakeAmount || s.config.evaluatorStake),
+      checkSettings({mode:t.mode, publicEvidence:true, workerStake:Boolean(s.task.stakeRequired || s.task.stakeAmount), evaluatorStake:s.config.evaluatorStake !== 0n,
         hasFees:Boolean(s.task.feeBps || s.config.evaluatorFeeBps || t.platformFeeBps),
         transformingHook:s.transformingHook, selfAssigned:t.requester === this.wallet});
       const agreement = postedTerms({mode:t.mode,description:t.description,reward:s.task.reward,feeBps:s.config.evaluatorFeeBps});

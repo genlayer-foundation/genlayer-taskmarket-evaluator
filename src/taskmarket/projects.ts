@@ -14,11 +14,11 @@ const abi = parseAbi([
   "event ProjectPoolDrawn(uint256 indexed projectId,bytes32 indexed taskId,uint256 amount)",
   "event Transfer(address indexed from,address indexed to,uint256 value)",
 ]);
-export type ChainProject = Omit<ProjectBinding,"fundingTx"> & {booked:bigint; tracked:boolean; reward:bigint; recordRequester:Address};
+export type ChainProject = Omit<ProjectBinding,"fundingTx"> & {booked:bigint; tracked:boolean; reward:bigint; workerStake?:bigint; recordRequester:Address};
 type ProjectTask = {id: Hash; projectId?:unknown; escrowTxHash?:string; taskVisibility:string; submissionVisibility:string;
   hasAccessPassword?: boolean; requester:Address; evaluator:Address|null};
 const no = (reason:string):never => {throw new Review("Project assignment: " + reason);};
-export async function readProject(id:Hash, blockNumber:bigint, reward:bigint):Promise<ChainProject|undefined> {
+export async function readProject(id:Hash, blockNumber:bigint, reward:bigint, workerStake=0n):Promise<ChainProject|undefined> {
   const ctx = {address:diamond,abi,blockNumber} as const;
   const projectId = await client.readContract({...ctx,functionName:"projectOf",args:[id]});
   if (!projectId) return;
@@ -40,7 +40,7 @@ export async function readProject(id:Hash, blockNumber:bigint, reward:bigint):Pr
     recordRequester=grant.terms.requesterOfRecord===0 ? owner : delegated;
   }
   return {id:String(projectId),owner,controllers,recordRequester,creator:address.parse(creator),operator:address.parse(operator),
-    pool:address.parse(pool),booked,tracked,reward};
+    pool:address.parse(pool),booked,tracked,reward,workerStake};
 }
 export function verifyProjectFunding(id:Hash, project:ChainProject, receipt:TransactionReceipt) {
   const logs = receipt.logs.filter(l => l.address.toLowerCase() === diamond.toLowerCase());
@@ -48,7 +48,7 @@ export function verifyProjectFunding(id:Hash, project:ChainProject, receipt:Tran
   const draws = parseEventLogs({abi,eventName:"ProjectPoolDrawn",logs});
   const transfers = parseEventLogs({abi,eventName:"Transfer",logs:receipt.logs.filter(l=>l.address.toLowerCase()===ousd)})
     .filter(l=>address.parse(l.args.from)===project.pool && address.parse(l.args.to)===diamond.toLowerCase());
-  if (receipt.status!=="success" || !project.tracked || project.reward<=0n || project.booked!==project.reward ||
+  if (receipt.status!=="success" || !project.tracked || project.reward<=0n || project.booked!==project.reward+(project.workerStake??0n) ||
       created.length!==1 || draws.length!==1 || transfers.length!==1 || transfers[0].args.value!==project.reward ||
       ![created[0],draws[0]].every(l=>l.args.taskId===id && String(l.args.projectId)===project.id && l.args.amount===project.reward) ||
       address.parse(created[0].args.createdBy)!==project.creator)
@@ -89,5 +89,5 @@ export async function verifyPublicProject(t:ProjectTask,p?:ChainProject, io=proj
 
 export function sameProject(binding:ProjectBinding|undefined, live:ChainProject|undefined) {
   return binding && live ? (["id","owner","operator","creator","pool"] as const).every(k=>binding[k]===live[k]) &&
-    (binding.controllers ? JSON.stringify(binding.controllers)===JSON.stringify(live.controllers) : live.operator===zeroAddress) && live.tracked && live.booked===live.reward : !binding && !live;
+    (binding.controllers ? JSON.stringify(binding.controllers)===JSON.stringify(live.controllers) : live.operator===zeroAddress) && live.tracked && live.booked===live.reward+(live.workerStake??0n) : !binding && !live;
 }

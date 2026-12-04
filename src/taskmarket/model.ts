@@ -142,7 +142,7 @@ export type ProjectBinding = {
   controllers?: Address[];
 };
 export type TransferLeg = {
-  role: "worker" | "buyer_refund" | "project_refund" | "evaluator_fee" | "returned_evaluator_fee" | "worker_rejection_fee";
+  role: "worker" | "buyer_refund" | "project_refund" | "evaluator_fee" | "returned_evaluator_fee" | "worker_rejection_fee" | "worker_stake_return" | "worker_stake_forfeit";
   recipient: Address;
   units: string;
 };
@@ -165,6 +165,7 @@ export type RequesterResolution = {
   block: string;
   refundUnits: string;
   workerFeeUnits: string;
+  workerStakeReturnUnits?: string;
 };
 export type Job = {
   id: Hash;
@@ -172,6 +173,7 @@ export type Job = {
   agreement: Agreement;
   phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled" | "window_closed";
   evidence?: Evidence;
+  workerStake?: {units:string; penaltyTo:"requester"|"protocol"};
   postedDescriptionHash?: Hash;
   project?: ProjectBinding;
   nativeDispute?: NativeDispute;

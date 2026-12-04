@@ -1,6 +1,6 @@
 import {createPublicClient,http,parseAbi,parseEventLogs,decodeFunctionData,zeroAddress,type Hash,type TransactionReceipt} from "viem";
 import {address,diamond,rpc,Review,type NativeDispute,type Job} from "./model.js";
-import {verifySettlement,type SettlementPlan} from "./settlementProof.js";
+import {verifyMinedSettlement,type SettlementPlan} from "./settlementProof.js";
 
 const client = createPublicClient({transport:http(rpc)});
 const abi = parseAbi([
@@ -86,7 +86,7 @@ export async function observeDispute(job:Job, status:number, io=client) {
   const end=tip<start+19999n?tip:start+19999n;
   const filter={address:diamond,args:{taskId:job.id},fromBlock:start,toBlock:end,strict:true} as const;
   const [paid,cancelled,releases]=await Promise.all([io.getLogs({...filter,event:abi[2]}),io.getLogs({...filter,event:abi[3]}),io.getLogs({...filter,event:abi[4]})]);
-  const terminal=paid[0] ?? cancelled[0] ?? releases.find(l=>l.args.amount===BigInt(job.agreement.rewardUnits));
+  const terminal=paid[0] ?? cancelled[0] ?? releases.find(l=>l.args.amount===BigInt(job.agreement.rewardUnits)+BigInt(job.workerStake?.units??0));
   if (!terminal) {
     if (end<tip) job.disputeCursor=String(end+1n);
     return true;
@@ -102,7 +102,7 @@ export async function observeDispute(job:Job, status:number, io=client) {
     args:[wallet],blockNumber:terminal.blockNumber}));
   const result=resolvedBy(job.id,call,same,resolvedAt,job.nativeDispute.lapseEligibleAt);
   const plan:SettlementPlan={verdict,awards:v.awards,feeToEvaluator:same};
-  job.settlement=verifySettlement(job,r,plan);
+  job.settlement=await verifyMinedSettlement(job,r,plan);
   job.nativeDispute={...job.nativeDispute,status:result,resolutionTx:r.transactionHash,resolutionAt:resolvedAt,verdict};
   job.phase="settled";
   return true;

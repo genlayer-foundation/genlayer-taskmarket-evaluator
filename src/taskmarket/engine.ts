@@ -26,6 +26,7 @@ export type Ports = {
   taskDetail?: typeof evidence.taskDetail;
   claimSubmission?: typeof evidence.currentClaimSubmission;
 };
+const unsupportedTerms = "Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms";
 function assertTerms(job: Job, s: MarketState, wallet: Address) {
   if (
     !sameProject(job.project,s.project) ||
@@ -38,12 +39,11 @@ function assertTerms(job: Job, s: MarketState, wallet: Address) {
     s.config.evaluator.toLowerCase() !== wallet ||
     s.task.requester.toLowerCase() === wallet ||
     s.task.feeBps !== 0 ||
-    s.task.stakeRequired ||
-    s.task.stakeAmount !== 0n ||
+    (s.task.mode !== claimMode && (s.task.stakeRequired || s.task.stakeAmount !== 0n)) ||
     s.config.evaluatorStake !== 0n ||
     s.transformingHook
   )
-    throw new Review("Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms");
+    throw new Review(unsupportedTerms);
 }
 const missingProjectHold = "Expected a matching public task, evaluator and zero platform fee";
 function legacyProjectCandidate(job:Job) {
@@ -162,6 +162,14 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       }
       return; // A fresh worker tick checks current terms before collecting evidence or starting a jury.
     }
+    // A worker could voluntarily post a stake after an older worker had already enrolled the claim.
+    if (held && beforeEvaluation && !job.bountyEntries && job.message === unsupportedTerms &&
+        s.task.mode === claimMode && (s.task.stakeRequired || s.task.stakeAmount > 0n) && [0,1,7].includes(s.task.status)) {
+      assertTerms(job,s,p.wallet);
+      job.phase = "tracked";
+      save();
+      return;
+    }
     if (held && !(checkHeldVerdict && s.verdict.issued && [4,6,9].includes(s.task.status))) return;
     if (p.observeDispute && job.decision && s.verdict.issued && [4,6,9].includes(s.task.status)) {
       if (!job.evaluateTx) job.evaluateTx = await p.recoverVerdict(job);
@@ -265,11 +273,13 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
         job.evidence = await p.collect(job, source, (tx) =>
           p.submissionBlock(tx, job.id, source.worker, source.deliverable),
         );
+        job.workerStake = s.workerStake;
         job.judgments = job.agreement.milestones.map((m) => ({ milestone: m.id }));
         job.phase = "evaluating";
         save();
       }
       if (
+        job.workerStake?.units !== s.workerStake?.units || job.workerStake?.penaltyTo !== s.workerStake?.penaltyTo ||
         job.evidence.worker !== source.worker ||
         job.evidence.deliverable !== source.deliverable ||
         job.evidence.requester !== source.requester

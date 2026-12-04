@@ -78,6 +78,7 @@ class PublicReceiptsTest(unittest.TestCase):
                                      "resolutionTx": self.job["settlement"]["tx"]}
         self.job["settlement"]["transfers"] = [{"role": "worker", "recipient": worker, "units": "700000"},
                                               {"role": "project_refund", "recipient": self.job["evidence"]["requester"], "units": "300000"}]
+        self.job["settlement"]["transfers"].append({"role": "worker_stake_return", "recipient": worker, "units": "100000"})
         self.save("verified", self.job)
         row, = host.receipt_feed(self.db)["evaluations"]
         self.assertEqual(row["projectFunding"], {"projectId": "77", "tx": fund_tx})

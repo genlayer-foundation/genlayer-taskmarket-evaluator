@@ -33,6 +33,22 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
+  it("resumes a held claim with a worker stake, binds its terms at delivery and holds if they change", async () => {
+    const h=harness(), held=h.get();
+    held.phase="review";
+    held.message="Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms";
+    db.save(held);
+    Object.assign(h.s.task,{stakeRequired:true,stakeAmount:100000n});
+    h.s.workerStake={units:"100000",penaltyTo:"requester"};
+    await h.tick();
+    expect(h.get().phase).toBe("tracked");
+    await h.tick();
+    expect(h.get()).toMatchObject({phase:"evaluating",workerStake:{units:"100000",penaltyTo:"requester"}});
+    h.s.workerStake.penaltyTo="protocol";
+    await h.tick();
+    expect(h.get().phase).toBe("review");
+    expect(h.get().decision).toBeUndefined();
+  });
   it("reserves only fresh Bradbury signatures across a lost response and worker restart", async () => {
     function enroll(name: string) {
       const id = digest(name);
@@ -442,6 +458,7 @@ describe("Taskmarket worker", () => {
     const { requester, worker, evaluator } = job.evidence!;
     const abi = parseAbi([
       "event EvaluatorTimedOut(bytes32 indexed taskId,address indexed evaluator,uint256 forfeitedStake)",
+      "event StakeReturned(bytes32 indexed taskId,address indexed worker,uint256 stakeAmount)",
       "event DeliveryRejected(bytes32 indexed taskId,address indexed worker,uint256 rejectFee,uint256 stakeForfeited)",
       "event TaskExpired(bytes32 indexed taskId,address indexed requester,uint256 refundAmount)",
       "event Transfer(address indexed from,address indexed to,uint256 value)",
@@ -469,6 +486,11 @@ describe("Taskmarket worker", () => {
     for (const logs of [[expired,refund,fee],[expired,rejected,refund],[expired,rejected,refund,{...fee,address:unrelatedToken}],
       [expired,rejected,refund,transfer(worker,1n)]])
       expect(() => verifyRequesterRejection(job,timed,receipt(2n,logs))).toThrow();
+    job.workerStake={units:"200000",penaltyTo:"requester"};
+    const stake={address:diamond,topics:encodeEventTopics({abi,eventName:"StakeReturned",args:{taskId,worker}}),data:amount(200000n)};
+    expect(()=>verifyRequesterRejection(job,timed,receipt(2n,[expired,rejected,refund,fee,stake]))).toThrow();
+    expect(verifyRequesterRejection(job,timed,receipt(2n,[expired,rejected,refund,fee,stake,transfer(worker,200000n)])))
+      .toMatchObject({workerFeeUnits:"200000",workerStakeReturnUnits:"200000"});
   });
   it("restricts artifact downloads to Taskmarket's public storage", () => {
     expect(() => previewLocation("https://127.0.0.1/test")).toThrow();

@@ -11,10 +11,10 @@ import {Journal} from "./store.js";
 import type {MarketState} from "./tempo.js";
 import type {taskDetail} from "./evidence.js";
 
-const settings:PostingSettings = {mode:"claim", publicEvidence:true, staked:false, hasFees:false, transformingHook:false, selfAssigned:false};
+const settings:PostingSettings = {mode:"claim", publicEvidence:true, workerStake:false, evaluatorStake:false, hasFees:false, transformingHook:false, selfAssigned:false};
 describe("buyer eligibility preview", () => {
   it.each([
-    [{mode:"auction"}, "mode"], [{publicEvidence:false}, "visibility"], [{staked:true}, "stake"],
+    [{mode:"auction"}, "mode"], [{publicEvidence:false}, "visibility"], [{evaluatorStake:true}, "stake"], [{mode:"bounty",workerStake:true}, "stake"],
     [{hasFees:true}, "fees"], [{transformingHook:true}, "hook"], [{selfAssigned:true}, "requester"],
   ] as const)("explains rejected posting settings %o", (change,code)=>{
     expect(previewPosting({...settings,...change},"Check the public receipt.","1")).toEqual({eligible:false, code});
@@ -26,6 +26,9 @@ describe("buyer eligibility preview", () => {
     ['{"version":"genlayer-taskmarket/v1"}',"1","agreement"],
   ])("returns a fixed reason for unsupported terms", (brief, amount, code) => {
     expect(previewPosting(settings,brief,amount)).toEqual({eligible:false,code});
+  });
+  it("accepts a worker-funded stake on a claim",()=>{
+    expect(previewPosting({...settings,workerStake:true},"Check the public receipt.","1").eligible).toBe(true);
   });
   it("previews exactly the awards used by the evaluator",()=>{
     const brief="Milestone: 0.75 OUSD | Verify payout.\nMilestone: 0.25 OUSD | Explain discrepancies.";

@@ -1,6 +1,6 @@
 export {observeDispute} from "./nativeDisputes.js";
 import {readProject} from "./projects.js";
-import { verifySettlement } from "./settlementProof.js";
+import { proofEvents, verifyMinedSettlement } from "./settlementProof.js";
 export { verifySettlement } from "./settlementProof.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -23,6 +23,7 @@ import { z } from "zod";
 import {
   address,
   bountyMode,
+  claimMode,
   chainId,
   cliNetwork,
   mainnet,
@@ -40,6 +41,7 @@ import {
 const client = createPublicClient({ transport: http(rpc) });
 const token = "0x20c0000000000000000000006a37da5c996874be";
 const abi = parseAbi([
+  "function getTaskTerms(bytes32) view returns ((uint8 version,bool stakeRequired,uint16 stakeBps,uint8 penaltyTo,uint32 reviewWindowSecs,uint32 decisionWindowSecs,uint32 reopenExtensionSecs,uint8 releaseAllowed,uint16 releaseGraceBps,uint8 rejectOutcome,uint16 rejectFeeBps,uint8 maxRevisions,uint32 resolutionWindowSecs,uint32 acceptWindowSecs))",
   "function minAppealWindowSecs() view returns (uint32)",
   "function diamondVersion() view returns (uint256)",
   "function facetAddress(bytes4) view returns (address)",
@@ -148,8 +150,16 @@ export async function state(id: Hash, blockTag: "latest" | "finalized" = "latest
     const start = clock.decisionStartAt > task.expiryTime ? clock.decisionStartAt : task.expiryTime;
     contest = {count, deadline:Number(start + BigInt(config.evaluationWindow)) * 1000, block:block.number};
   }
-  const project = await readProject(id,block.number,task.reward);
+  const stake = task.mode === claimMode ? task.stakeAmount : 0n;
+  const [project, terms] = await Promise.all([
+    readProject(id,block.number,task.reward,stake),
+    stake > 0n ? client.readContract({...ctx,functionName:"getTaskTerms"}) : undefined,
+  ]);
+  if (terms && terms.penaltyTo !== 0 && terms.penaltyTo !== 1) throw new Review("Unknown worker stake recipient");
+  const workerStake:Job["workerStake"] = terms
+    ? {units:String(stake), penaltyTo:terms.penaltyTo === 0 ? "requester" : "protocol"} : undefined;
   return {
+    ...(workerStake && {workerStake}),
     ...(project && {project}),
     ...(contest && {contest}),
     task,
@@ -234,11 +244,22 @@ export function verifyRequesterRejection(job: Job, timeout: Awaited<ReturnType<t
     throw new Review("Tempo receipts do not identify this task, both parties and the full escrow");
   const transfers = parseEventLogs({ abi: events, eventName: "Transfer",
     logs: rejection.logs.filter(l => l.address.toLowerCase() === token) });
-  const paid = (to: Address) => transfers.filter(l => l.args.from.toLowerCase() === diamond.toLowerCase() &&
-    l.args.to.toLowerCase() === to).reduce((n, l) => n + l.args.value, 0n);
-  if (paid(e.requester) !== refunded.args.refundAmount || paid(e.worker) !== rejected.args.rejectFee)
-    throw new Review("OUSD transfers differ from the recorded requester refund and worker rejection fee");
+  const stake = BigInt(job.workerStake?.units ?? 0);
+  const returned = parseEventLogs({abi:proofEvents,eventName:"StakeReturned",logs});
+  const forfeited = parseEventLogs({abi:proofEvents,eventName:"StakeForfeited",logs});
+  if (forfeited.length || returned.length !== Number(stake > 0n) || returned.some(({args}) =>
+      args.taskId !== job.id || address.parse(args.worker) !== e.worker || args.stakeAmount !== stake))
+    throw new Review("Worker stake return differs from the original claim");
+  const outgoing = transfers.filter(l => address.parse(l.args.from) === diamond.toLowerCase());
+  for (const [to, units] of [[e.requester,refunded.args.refundAmount],[e.worker,rejected.args.rejectFee],[e.worker,stake]] as const) {
+    if (!units) continue;
+    const index = outgoing.findIndex(l => address.parse(l.args.to) === to && l.args.value === units);
+    if (index < 0) throw new Review("Missing OUSD transfer for the requester refund, rejection fee or stake");
+    outgoing.splice(index,1);
+  }
+  if (outgoing.length) throw new Review("Unexpected outgoing OUSD transfer in requester rejection");
   return { timeoutTx: timeout.transactionHash, tx: rejection.transactionHash, block: String(rejection.blockNumber),
+    ...(stake > 0n && {workerStakeReturnUnits:String(stake)}),
     refundUnits: String(refunded.args.refundAmount), workerFeeUnits: String(rejected.args.rejectFee) };
 }
 
@@ -283,7 +304,7 @@ export async function settlement(job: Job, io = client): Promise<Settlement | un
       if (r.transactionHash !== known) throw new Review("Tempo receipt has a different transaction hash");
       if (r.status === "success" || job.settlement) {
         if (r.blockNumber > tip) return;
-        return verifySettlement(job, r);
+        return verifyMinedSettlement(job, r);
       }
     }
     // finalizeTx records our attempt. Another finalizer can win even if ours reverts or disappears.
@@ -314,7 +335,7 @@ export async function settlement(job: Job, io = client): Promise<Settlement | un
     if (r.transactionHash !== log.transactionHash || r.blockHash !== log.blockHash ||
         r.blockNumber !== log.blockNumber || r.blockNumber < fromBlock || r.blockNumber > toBlock)
       throw new Review("Tempo receipt differs from the finalized settlement event");
-    return verifySettlement(job, r);
+    return verifyMinedSettlement(job, r);
   }
   job.cursor = String(toBlock + 1n);
 }

@@ -69,7 +69,8 @@ def valid_jury_fields(item):
 BOUNTY_ENTRY_ISSUES = {"Entry exceeds the 48 KiB text limit.", "Entry contains an unsupported file type.",
                       "Entry contains a file that is not valid UTF-8."}
 
-TRANSFER_ROLES = {"worker", "buyer_refund", "project_refund", "evaluator_fee", "returned_evaluator_fee", "worker_rejection_fee"}
+TRANSFER_ROLES = {"worker", "buyer_refund", "project_refund", "evaluator_fee", "returned_evaluator_fee", "worker_rejection_fee",
+                  "worker_stake_return", "worker_stake_forfeit"}
 
 
 def valid_lifecycle(row):
@@ -283,8 +284,9 @@ def receipt_feed(database, chain=42431):
             proof["settlement"] = {"tx": requester_resolution["tx"], "transfers": [
                 {"role": role, "recipient": job["evidence"][party], "units": requester_resolution[amount]}
                 for role, party, amount in (("buyer_refund", "requester", "refundUnits"),
-                                            ("worker_rejection_fee", "worker", "workerFeeUnits"))
-                if int(requester_resolution[amount]) > 0]}
+                                            ("worker_rejection_fee", "worker", "workerFeeUnits"),
+                                            ("worker_stake_return", "worker", "workerStakeReturnUnits"))
+                if int(requester_resolution.get(amount, 0)) > 0]}
         if valid_lifecycle(proof):
             row.update(proof)
         closed_at = job.get("submissionClosedAt")

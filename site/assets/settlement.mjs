@@ -1,5 +1,6 @@
 const roles = {worker:"Worker payment",buyer_refund:"Buyer refund",project_refund:"Project pool refund",
-  evaluator_fee:"Evaluator fee",returned_evaluator_fee:"Returned evaluator fee",worker_rejection_fee:"Worker rejection fee"};
+  evaluator_fee:"Evaluator fee",returned_evaluator_fee:"Returned evaluator fee",worker_rejection_fee:"Worker rejection fee",
+  worker_stake_return:"Worker stake returned",worker_stake_forfeit:"Worker stake forfeited"};
 const stages = {open:"Waiting for the designated resolver",upheld:"Resolver upheld the jury verdict",changed:"Resolver changed the award",
   lapsed:"Dispute lapsed and the original verdict settled",settled_unclassified:"Settlement confirmed; the resolution route could not be verified"};
 const tx = /^0x[0-9a-f]{64}$/;

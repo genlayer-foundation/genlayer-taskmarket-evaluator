@@ -11,6 +11,7 @@ export function publicSettlement(job:Job):PublicSettlement|undefined {
     {role:"buyer_refund",recipient:job.evidence.requester,units:r.refundUnits},
     {role:"worker_rejection_fee",recipient:job.evidence.worker,units:r.workerFeeUnits},
     ];
+    if (r.workerStakeReturnUnits) transfers.push({role:"worker_stake_return",recipient:job.evidence.worker,units:r.workerStakeReturnUnits});
     return {tx:r.tx,transfers:transfers.filter(l=>BigInt(l.units)>0n)};
   }
 }

@@ -1,19 +1,32 @@
-import {parseAbi, parseEventLogs, type Address, type TransactionReceipt} from "viem";
-import {address, chainId, diamond, Review, type Job, type Settlement, type TransferLeg} from "./model.js";
+import {createPublicClient, http, parseAbi, parseEventLogs, type Address, type TransactionReceipt} from "viem";
+import {address, chainId, diamond, ousd, rpc, Review, type Job, type Settlement, type TransferLeg} from "./model.js";
 
-import {ousd} from "./model.js";
 export const proofEvents = parseAbi([
   "event TaskCompleted(bytes32 indexed taskId,address indexed requester,address indexed worker,uint256 workerPayment,uint256 platformFee)",
   "event TaskCancelled(bytes32 indexed taskId,address indexed requester,uint256 refundAmount)",
   "event Transfer(address indexed from,address indexed to,uint256 value)",
   "event EscrowReleased(bytes32 indexed taskId,uint256 amount)",
+  "event StakeReturned(bytes32 indexed taskId,address indexed worker,uint256 stakeAmount)",
+  "event StakeForfeited(bytes32 indexed taskId,address indexed worker,uint256 stakeAmount)",
   "event ProjectRefunded(uint256 indexed projectId,bytes32 indexed taskId,uint256 amount)",
 ]);
 export type VerdictAward = {worker: Address; amount: bigint; rank: number};
 export type SettlementPlan = {verdict:"approve"|"partial"|"reject"; awards:readonly VerdictAward[]; feeToEvaluator:boolean};
 const refuse = () => {throw new Review("OUSD receipt does not account for the whole escrow, expected recipients and task");};
 
-export function verifySettlement(job: Job, receipt: TransactionReceipt, plan?: SettlementPlan): Settlement {
+const protocol = createPublicClient({transport:http(rpc)});
+const fees = parseAbi(["function feeRecipient() view returns (address)"]);
+
+export async function verifyMinedSettlement(job: Job, receipt: TransactionReceipt, plan?: SettlementPlan) {
+  // The protocol can change its fee recipient between submission and settlement.
+  const protocolRecipient = job.workerStake?.penaltyTo === "protocol" &&
+    !(plan ? plan.awards.some(a => a.amount > 0n) : BigInt(job.decision?.awardUnits ?? 0) > 0n)
+    ? await protocol.readContract({address:diamond,abi:fees,functionName:"feeRecipient",blockNumber:receipt.blockNumber})
+    : undefined;
+  return verifySettlement(job,receipt,plan,protocolRecipient);
+}
+
+export function verifySettlement(job: Job, receipt: TransactionReceipt, plan?: SettlementPlan, protocolRecipient?: Address): Settlement {
   const {decision, evidence} = job;
   if (!decision || !evidence || evidence.chainId!==chainId || address.parse(evidence.diamond)!==diamond.toLowerCase() ||
       evidence.taskId!==job.id || receipt.status !== "success") throw new Review("Missing settlement evidence");
@@ -28,10 +41,11 @@ export function verifySettlement(job: Job, receipt: TransactionReceipt, plan?: S
   const legs: TransferLeg[] = [];
   const refundAddress = job.project?.pool ?? evidence.requester;
   const reward = BigInt(job.agreement.rewardUnits);
+  const stake = BigInt(job.workerStake?.units ?? 0);
   const fee = reward * BigInt(job.agreement.evaluatorFeeBps) / 10000n;
   const positiveAwards = awards.filter(a => a.amount > 0n);
   const release = parseEventLogs({abi:proofEvents,eventName:"EscrowReleased",logs});
-  if (release.length && (release.length!==1 || release[0].args.taskId!==job.id || release[0].args.amount!==reward)) refuse();
+  if (release.length && (release.length!==1 || release[0].args.taskId!==job.id || release[0].args.amount!==reward+stake)) refuse();
   if (!positiveAwards.length && verdict!=="reject" && !release.length) refuse();
   const grossAwards = positiveAwards.reduce((sum,a) => sum+a.amount,0n);
   const remainder = reward-fee-grossAwards;
@@ -51,13 +65,25 @@ export function verifySettlement(job: Job, receipt: TransactionReceipt, plan?: S
   }
   add(job.project ? "project_refund" : "buyer_refund",refundAddress,remainder);
   add(feeToEvaluator ? "evaluator_fee" : "returned_evaluator_fee",feeToEvaluator ? evidence.evaluator : refundAddress,fee);
+  const returns = parseEventLogs({abi:proofEvents,eventName:"StakeReturned",logs});
+  const forfeits = parseEventLogs({abi:proofEvents,eventName:"StakeForfeited",logs});
+  if (returns.length + forfeits.length !== Number(stake > 0n)) refuse();
+  if (stake > 0n) {
+    const awarded = positiveAwards.some(a => address.parse(a.worker) === evidence.worker);
+    const event = (awarded ? returns : forfeits)[0]?.args;
+    if (!event || event.taskId !== job.id || address.parse(event.worker) !== evidence.worker || event.stakeAmount !== stake) refuse();
+    const recipient = awarded ? evidence.worker : job.workerStake!.penaltyTo === "protocol" ? protocolRecipient : refundAddress;
+    if (!recipient) throw new Review("Missing verified worker stake destination");
+    add(awarded ? "worker_stake_return" : "worker_stake_forfeit",recipient,stake);
+  }
   // Each expected transfer consumes one distinct log even if roles share a recipient or amount.
   for (const leg of legs) {
     const ix = released.findIndex(l => address.parse(l.args.to) === leg.recipient && l.args.value === BigInt(leg.units));
     if (ix < 0) refuse();
     released.splice(ix,1);
   }
-  const poolCredits = job.project ? legs.filter(l => l.role === "project_refund" || l.role === "returned_evaluator_fee") : [];
+  const poolCredits = job.project ? legs.filter(l => l.role === "project_refund" || l.role === "returned_evaluator_fee" ||
+    (l.role === "worker_stake_forfeit" && job.workerStake?.penaltyTo === "requester")) : [];
   for (const leg of poolCredits) {
     const ix = credits.findIndex(l => String(l.args.projectId) === job.project!.id && l.args.taskId === job.id && l.args.amount === BigInt(leg.units));
     if (ix < 0) refuse();
