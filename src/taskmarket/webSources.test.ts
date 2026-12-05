@@ -82,3 +82,23 @@ it("refuses a new rubric whose own citations already exceed the submission limit
   milestone.rubric = Array.from({ length:4 }, (_, i) => "https://" + milestone.webDomains[0] + "/" + i).join(" ");
   expect(newAgreementSchema.safeParse(agreement).success).toBe(false);
 });
+
+it("binds fixed-price comparison only to newly signed v2 plain or structured web claims", () => {
+  const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+  job.agreement = newAgreementSchema.parse(JSON.parse(readFileSync("examples/taskmarket/web-evidence.json","utf8")));
+  const milestone = job.agreement.milestones[0];
+  const fresh = {milestone:milestone.id};
+  bindRulingDeployment(fresh);
+  const policy = () => JSON.parse(inputs(job,fresh)[3]).comparison_policy;
+  expect(policy()).toBe("fixed-web-claim/v1");
+  const signed = {...job.judgments[0], milestone:milestone.id, passageEvidence:true as const, bradburyPhase:3 as const};
+  const original = inputs(job,signed);
+  bindRulingDeployment(signed);
+  expect(inputs(job,signed)).toEqual(original);
+  expect(JSON.parse(original[3]).comparison_policy).toBeUndefined();
+  job.agreement.mode = "bounty";
+  expect(policy()).toBeUndefined();
+  delete job.agreement.mode;
+  delete milestone.webDomains;
+  expect(policy()).toBeUndefined();
+});

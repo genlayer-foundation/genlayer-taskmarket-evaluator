@@ -51,6 +51,8 @@ export function inputs(job: Job, j: Judgment) {
     evidenceHash: commitment(e),
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
+    ...(j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
+      && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
       web: { ...webSources(milestone.webDomains, [...(job.postedDescriptionHash && job.agreement.rubricVersion === "taskmarket-posted-brief-v1" ? [job.agreement.brief] : []), milestone.rubric, ...e.files.map(f => f.text)], j.passageEvidence === true),
         ...(j.passageEvidence && e.description.includes("Each judge reads up to 6,000 characters per page.") && {prefixOnly:true}) },
@@ -177,7 +179,10 @@ export function bindRulingDeployment(j: Judgment) {
   if (j.bradburyPhase !== 3 && (j.signed || j.evmTx || j.tx || j.contract || j.result))
     throw new Review("This ruling originated on an earlier Bradbury deployment and requires its original record");
   if (j.evmTx && !j.signed && !j.tx) throw new Review("Missing journaled deployment envelope or ruling ID");
-  if (!j.signed && !j.evmTx && !j.tx && !j.contract && !j.result) j.passageEvidence = true;
+  if (!j.signed && !j.evmTx && !j.tx && !j.contract && !j.result) {
+    j.passageEvidence = true;
+    j.compareFixedClaim = true;
+  }
   j.bradburyPhase = 3;
 }
 export async function bradbury(privateKey: Hash) {

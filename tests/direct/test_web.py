@@ -159,3 +159,28 @@ def test_midnight_and_deadline_offsets(direct_vm, direct_deploy, event_at, expec
                     "web":{"domains":["records.genlayer.com"],"urls":[URL]}}))
     assert contract.get_result()["verdict"] == verdict, contract.get_result()
     assert direct_vm.run_validator()
+
+
+@pytest.mark.parametrize("policy,score,confidence,semantic_check,expected", [
+    ("fixed-web-claim/v1",85,94,True,True),   # Leader 85, judge 99, same documented outcome.
+    ("fixed-web-claim/v1",85,94,False,False), # Unsupported reasoning or an explicit grade violated.
+    ("fixed-web-claim/v1",85,94,"true",False),
+    ("fixed-web-claim/v1",69,94,True,False),  # Score contradicts the proposed approval.
+    ("fixed-web-claim/v1",85,50,True,False),  # Confidence materially different.
+    (None,85,94,True,False),                  # Ranked or older jobs still compare scores.
+    (None,89,94,False,True),
+])
+def test_comparison_respects_fixed_and_ranked_economics(direct_vm, direct_deploy, policy, score, confidence, semantic_check, expected):
+    direct_vm.mock_web(URL, {"body":PAGE})
+    direct_vm.mock_llm("You are evaluating", model_reply({"score":99,"confidence":94,"reasoning":"Receipt establishes payment.",
+        "requirements":[{"condition":"Dated receipt","status":"met"}], "citations":["S1.1"]}))
+    direct_vm.mock_llm("Verify the proposed fixed-price ruling", model_reply({"equivalent":semantic_check}))
+    meta = {"decision_policy":"pass-fail","web":{"domains":["records.genlayer.com"],"urls":[URL]}}
+    if policy:
+        meta["comparison_policy"] = policy
+    c = direct_deploy("contracts/acp_evaluator.py","Check payment",URL,"Verify dated receipt.",json.dumps(meta))
+    proposed = {"verdict":"approve","score":score,"confidence":confidence,"reasoning":"Payment confirmed on 21 November.",
+                "citations":{"S1.1":[URL,PAGE]},"hashes":c.get_web_evidence()}
+    assert direct_vm.run_validator(leader_result=proposed) == expected
+    assert not direct_vm.run_validator(leader_result={**proposed, "verdict":"reject", "score":20})
+    assert not direct_vm.run_validator(leader_result={**proposed, "citations":{"S1.1":[URL,"invented"]}})

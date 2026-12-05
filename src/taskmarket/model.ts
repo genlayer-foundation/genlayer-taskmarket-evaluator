@@ -125,6 +125,7 @@ export type Judgment = {
   entryTx?: Hash;
   bradburyPhase?: 3;
   passageEvidence?: true;
+  compareFixedClaim?: true;
   taskExpiresAtUTC?: string;
   submittedAtUTC?: string;
   signed?: Hash;
