@@ -77,6 +77,7 @@ def test_web_pass_fail_separates_missing_proof_from_evaluator_failure(direct_vm,
         direct_vm.mock_web(URL, {"body": "Escrow funded."})
         direct_vm.mock_llm("Escrow funded", model_reply({
             "score": 48, "confidence": 97, "reasoning": "Escrow funding does not prove a payout.",
+            "requirements": [{"condition":"Payment receipt", "status":"unproven"}],
             "citations": ["S1.1" if scenario == "inconclusive" else "S1.99"]
         }))
     contract = direct_deploy("contracts/acp_evaluator.py", "Check the payout", URL, "Prove payment",
@@ -92,7 +93,7 @@ def test_credit_with_three_sources_and_independent_citations(direct_vm, direct_d
              "Unrelated entry. " * 650 + "AndreyJackKali proof credit final for PR #14."]
     for url, page in zip(urls, pages):
         direct_vm.mock_web(url, {"body": page})
-    reply = {"score": 92, "confidence": 95, "reasoning": "Merged work and final credit are attributed to the same author."}
+    reply = {"requirements":[{"condition":"Merged and formally credited","status":"met"}], "score": 92, "confidence": 95, "reasoning": "Merged work and final credit are attributed to the same author."}
     # Require the late ledger passage to have reached the judge, even though the middle page is redundant.
     direct_vm.mock_llm("AndreyJackKali proof credit final", model_reply({**reply, "citations": ["S1.1","S3.41"]}))
     contract = direct_deploy("contracts/acp_evaluator.py", "Verify proof credit for AndreyJackKali",
@@ -109,6 +110,7 @@ def test_credit_with_three_sources_and_independent_citations(direct_vm, direct_d
 def test_repairs_refs_without_changing_score_or_recapturing_page(direct_vm, direct_deploy):
     direct_vm.mock_web(URL, {"body":PAGE})
     direct_vm.mock_llm("You are evaluating", model_reply({"score":69, "confidence":90,
+        "requirements":[{"condition":"Verified proof","status":"unproven"}],
         "reasoning":"Only partial proof.", "citations":["S1.99"]}))
     direct_vm.mock_llm("Select passage IDs for the fixed judgment", model_reply({
         "score":100, "reasoning":"New judgment", "citations":["S1.1"]}))
@@ -127,4 +129,16 @@ def test_unavailable_context_does_not_count_as_worker_failure(direct_vm, direct_
     contract = direct_deploy("contracts/acp_evaluator.py", "Verify payment", URL, "Require a receipt",
         json.dumps({"decision_policy":"pass-fail", "web":{"domains":["records.genlayer.com"],"urls":[URL]}}))
     assert contract.get_result()["verdict"] == "error"
+    assert direct_vm.run_validator()
+
+def test_a_missing_mandatory_condition_cannot_receive_a_passing_web_score(direct_vm, direct_deploy):
+    direct_vm.mock_web(URL, {"body":PAGE})
+    direct_vm.mock_llm("You are evaluating", model_reply({"score":91, "confidence":95,
+        "reasoning":"Receipt verified. Account age is self-reported.", "citations":["S1.1"],
+        "requirements":[{"condition":"dated receipt","status":"met"},{"condition":"verified account age","status":"unproven"}]}))
+    contract = direct_deploy("contracts/acp_evaluator.py", "Prove account age and payment", URL, "Both required",
+        json.dumps({"decision_policy":"pass-fail", "web":{"domains":["records.genlayer.com"],"urls":[URL]}}))
+    result = contract.get_result()
+    assert result["verdict"] == "reject" and result["score"] < 70
+    assert "verified account age" in result["reasoning"]
     assert direct_vm.run_validator()

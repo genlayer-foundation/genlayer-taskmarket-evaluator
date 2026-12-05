@@ -209,9 +209,37 @@ what the submitted evidence actually establishes. A redundant page needs no cita
 or invent IDs. The contract attaches the original passages.
 PUBLIC SOURCES:
 """ + json.dumps(sources)
+                if pass_fail:
+                    prompt += """
+List every mandatory condition from the brief and rubric in a requirements array. Each item must have
+condition (a short label) and status ("met", "unproven", or "contradicted"). Omit optional details.
+A qualifying alternative satisfies its condition. Evidence may come from the submission, verified case
+facts or the public records, according to the proof the brief requires. A self-reported fact does
+not prove a requirement for independent corroboration. A known missing source in the submission
+means unproven. Reserve missing_context for an actual access or truncation problem. If any mandatory
+condition is unproven or contradicted, score below 70. Report which condition and evidence decided it.
+"""
                 def assess(instruction):
                     raw = gl.nondet.exec_prompt(instruction, response_format="json")
                     result = normalize(raw)
+                    if "missing_context" in raw and not isinstance(raw["missing_context"], bool):
+                        raise gl.vm.UserError("Invalid evidence availability")
+                    if pass_fail and raw.get("missing_context") is not True:
+                        criteria = raw.get("requirements")
+                        if not isinstance(criteria, list) or not 1 <= len(criteria) <= 64:
+                            raise gl.vm.UserError("Missing mandatory requirement findings")
+                        failed = []
+                        for item in criteria:
+                            if (not isinstance(item, dict) or item.get("status") not in ("met", "unproven", "contradicted")
+                                    or not isinstance(item.get("condition"), str) or not item["condition"].strip()):
+                                raise gl.vm.UserError("Invalid mandatory requirement finding")
+                            if item["status"] != "met":
+                                failed.append(item["condition"].strip()[:160])
+                        if failed:
+                            result["score"] = min(result["score"], 69)
+                            result["verdict"] = "reject"
+                            result["reasoning"] = ("Required proof missing or contradicted: " + "; ".join(failed)
+                                                   + ". " + result["reasoning"])[:3000]
                     return raw, result
 
                 retried = False
