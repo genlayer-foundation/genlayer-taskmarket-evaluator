@@ -128,7 +128,8 @@ export async function collectEvidence(
   const submission = await currentClaimSubmission(job.id,source.worker,source.deliverable);
   const entry = await readSubmission(job, t, submission, source, await verify(submission.submitTxHash));
   if (entry.entryIssue) throw new Review(entry.entryIssue === bountyEntryIssues.size
-    ? "Submission exceeds text budget" : "Unsupported submission media type");
+    ? "Submission exceeds text budget" : entry.entryIssue === bountyEntryIssues.encoding
+      ? "Submission contains invalid UTF-8" : "Unsupported submission media type");
   return entry;
 }
 export async function currentClaimSubmission(id:Job["id"], worker:Source["worker"], deliverable:Source["deliverable"]) {
@@ -205,7 +206,9 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>
     throw new Review("Public artifact index differs from the submitted manifest");
   let entryIssue: BountyEntryIssue | undefined;
   if (entries.reduce((sum, e) => sum + e.sizeBytes, 0) > MAX_TEXT) entryIssue = bountyEntryIssues.size;
-  else if (entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType)))
+  const genericText = (e: typeof entries[number]) => /^application\/octet-stream(;|$)/i.test(e.mimeType) &&
+    /\.(?:md|markdown|txt|csv|json)$/i.test(e.fileName);
+  if (!entryIssue && entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType) && !genericText(e)))
     entryIssue = bountyEntryIssues.media;
   // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
   if (entryIssue) return {...evidence, files:[], entryIssue};
@@ -226,9 +229,13 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>
     try {
       text = textDecoder.decode(data);
     } catch (error) {
-      if (!(error instanceof TypeError) || job.agreement.mode !== "bounty") throw error;
+      if (!(error instanceof TypeError)) throw error;
       entryIssue = bountyEntryIssues.encoding;
       continue; // Check the remaining artifact receipts and bytes before recording an exclusion.
+    }
+    if (genericText(e) && /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+      entryIssue = bountyEntryIssues.media;
+      continue;
     }
     files.push({ name: e.fileName, keccak256: e.keccak256Hash, text });
   }

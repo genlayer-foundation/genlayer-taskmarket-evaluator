@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { inputs } from "./bradbury.js";
+import { bindRulingDeployment, inputs } from "./bradbury.js";
 import { taskDescription, matchesTaskDescription } from "./description.js";
 import { agreementSchema, newAgreementSchema, type Job } from "./model.js";
 import { describe, expect, it } from "vitest";
@@ -17,6 +17,12 @@ describe("milestone web evidence", () => {
   });
   it("preserves an overflow signal so no subset can release funds", () => {
     expect(webSources([host], [Array.from({length: 10}, (_, n) => `https://${host}/${n}`).join(" ")]).urls).toHaveLength(4);
+  });
+  it("skips transaction link templates while retaining already signed inputs", () => {
+    const templates = ["/transactions/HASH","/tx/{txHash}","/tx/TX_HASH"].map(path => "https://"+host+path);
+    const concrete = "https://"+host+"/tx/0x"+"ab".repeat(32);
+    expect(webSources([host],[...templates,concrete]).urls).toEqual([concrete]);
+    expect(webSources([host],[...templates,concrete],false).urls).toHaveLength(4);
   });
   it("requires exact public hostnames", () => {
     for (const name of ["localhost", "127.0.0.1", "*.org", "foo.internal", "https://docs.genlayer.com"])
@@ -41,6 +47,23 @@ it("keeps historic jury inputs intact and binds new citations to the posted agre
   expect(JSON.parse(inputs(job, judgment)[3]).web).toEqual({
     domains: [host], urls: ["https://docs.genlayer.com/receipt", "https://docs.genlayer.com/file"],
   });
+});
+
+it("keeps signed Phase 3 source lists intact and applies the published prefix on new structured rulings", () => {
+  const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+  const m = job.agreement.milestones[0];
+  m.webDomains = [host];
+  m.rubric = "Read https://docs.genlayer.com/transactions/HASH and the submitted receipt";
+  job.evidence!.description = taskDescription(job.agreement);
+  job.evidence!.files[0].text = "https://docs.genlayer.com/receipt";
+  const signed = {...job.judgments[0], bradburyPhase:3 as const};
+  const prior = inputs(job,signed);
+  bindRulingDeployment(signed);
+  expect(inputs(job,signed)).toEqual(prior);
+  expect(JSON.parse(prior[3]).web.urls).toHaveLength(2);
+  const fresh = {milestone:m.id};
+  bindRulingDeployment(fresh);
+  expect(JSON.parse(inputs(job,fresh)[3]).web).toEqual({domains:[host],urls:["https://"+host+"/receipt"],prefixOnly:true});
 });
 
 it("pins binary rulings only in new agreements and keeps funded v1 inputs byte-compatible", () => {

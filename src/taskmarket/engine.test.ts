@@ -152,6 +152,25 @@ describe("Taskmarket worker", () => {
     expect(h.get().phase).toBe("settled");
     expect(h.counts()).toEqual({deployments:2,writes:1,finalizations:1});
   });
+  it("rechecks an existing unsupported claim attachment once and preserves existing rulings", async () => {
+    const h = harness();
+    const job = h.get();
+    job.phase = "review"; job.message = "Unsupported submission media type"; db.save(job);
+    h.s.task.expiryTime = 777n;
+    const collect = vi.spyOn(h.p,"collect");
+    await h.tick();
+    expect(h.get()).toMatchObject({phase:"evaluating",claimMediaRechecked:true});
+    expect(collect).toHaveBeenCalledTimes(1);
+    h.s.task.expiryTime = 888n; // A signed jury keeps its original facts.
+    await h.tick();
+    expect(h.get().judgments[0]).toMatchObject({submittedAtUTC:new Date(0).toISOString(),
+      taskExpiresAtUTC:new Date(777000).toISOString()});
+    const held = h.get();
+    held.phase = "review"; held.message = job.message; db.save(held);
+    await h.tick();
+    expect(h.get().phase).toBe("review");
+    expect(collect).toHaveBeenCalledTimes(1);
+  });
   it.each([false,true])("settles a bounty after durable per-entry exclusions (all ineligible: %s)", async allIneligible => {
     const h = harness();
     const job = h.get();

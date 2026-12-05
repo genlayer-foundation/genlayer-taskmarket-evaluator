@@ -1,7 +1,7 @@
 import {postedTerms} from "./postedTerms.js";
 import {sameProject,verifyPublicProject} from "./projects.js";
 import { zeroHash, zeroAddress, type Address } from "viem";
-import { claimMode, bountyMode, address, commitment, digest, decide, Review, type Job, type Judgment } from "./model.js";
+import { claimMode, bountyMode, address, commitment, digest, decide, entryEvidence, Review, type Job, type Judgment } from "./model.js";
 import type { MarketState } from "./tempo.js";
 import * as tempo from "./tempo.js";
 import * as evidence from "./evidence.js";
@@ -127,7 +127,9 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
   const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
   const retryBountyEligibility = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode === "bounty" &&
     ["Submission exceeds text budget", "Unsupported submission media type"].includes(job.message ?? "");
-  const held = job.phase === "review" && !retryBountyEligibility;
+  const retryClaimMedia = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode !== "bounty" &&
+    job.message === "Unsupported submission media type" && !job.claimMediaRechecked;
+  const held = job.phase === "review" && !retryBountyEligibility && !retryClaimMedia;
   const checkHeldVerdict=!!(held && job.decision && job.evidence && job.evaluateTx);
   if (held && !beforeEvaluation && !checkHeldVerdict) return;
   const save = () => {
@@ -135,8 +137,9 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     persist();
   };
   try {
-    if (retryBountyEligibility) {
-      // Old workers held the whole bounty before collecting any evidence. Repeat the normal checks.
+    if (retryBountyEligibility || retryClaimMedia) {
+      // Only reopen old file-type holds before any evidence or jury is committed.
+      if (retryClaimMedia) job.claimMediaRechecked = true;
       job.phase = "tracked";
       save();
     }
@@ -207,6 +210,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       return;
     }
     assertTerms(job, s, p.wallet);
+    let claimSubmittedAt: number | undefined;
     if (job.agreement.mode === "bounty") {
       const contest = s.contest;
       if (!contest || ![0,3].includes(s.task.status)) throw new Review("Bounty is outside its evaluation lifecycle");
@@ -286,7 +290,8 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       )
         throw new Review("Assignment or deliverable changed after evaluation started");
       // Revision 31 starts the review at the submission block. The API can lag the contract status.
-      if ((await p.deadlineFromTransaction(job.evidence.submitTx, s.config.evaluationWindow)) < s.now)
+      claimSubmittedAt = await p.deadlineFromTransaction(job.evidence.submitTx, 0);
+      if (claimSubmittedAt + s.config.evaluationWindow * 1000 < s.now)
         throw new Review("Evaluation deadline passed");
     }
     const unfinished = job.judgments.filter(r => !r.entryIssue && !r.result);
@@ -301,7 +306,12 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
         throw new Review("The project funding or worker authority changed before evaluation");
     }
     if (j) {
-      if (!j.signed && !j.tx && !j.evmTx && p.casePublished && !p.casePublished(job)) return;
+      if (!j.signed && !j.tx && !j.evmTx && !j.contract) {
+        if (p.casePublished && !p.casePublished(job)) return;
+        const submittedAt = claimSubmittedAt ?? await p.deadlineFromTransaction(entryEvidence(job,j).submitTx, 0);
+        j.submittedAtUTC = new Date(submittedAt).toISOString();
+        j.taskExpiresAtUTC = new Date(Number(s.task.expiryTime) * 1000).toISOString();
+      }
       await p.judge(job, j, save);
       save();
       return;

@@ -122,6 +122,9 @@ export type Judgment = {
   milestone: string;
   entryTx?: Hash;
   bradburyPhase?: 3;
+  passageEvidence?: true;
+  taskExpiresAtUTC?: string;
+  submittedAtUTC?: string;
   signed?: Hash;
   evmTx?: Hash;
   tx?: Hash;
@@ -173,6 +176,7 @@ export type Job = {
   agreement: Agreement;
   phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled" | "window_closed";
   evidence?: Evidence;
+  claimMediaRechecked?: true;
   workerStake?: {units:string; penaltyTo:"requester"|"protocol"};
   postedDescriptionHash?: Hash;
   project?: ProjectBinding;

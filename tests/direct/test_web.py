@@ -13,29 +13,35 @@ def deploy(deploy_contract, urls):
                            json.dumps({"web": {"domains": ["records.genlayer.com"], "urls": urls}}))
 
 
-def mock_judge(vm, quote):
+def mock_judge(vm, ref):
     vm.mock_web(URL, {"body": PAGE})
     vm.mock_llm("Payment ABC completed on 21 November", model_reply({
         "score": 90, "confidence": 88, "reasoning": "The dated receipt confirms payment.",
-        "citations": [{"url": URL, "quote": quote}]}))
+        "citations": [ref]}))
 
 
 def test_judges_read_and_bind_the_same_page(direct_vm, direct_deploy):
-    mock_judge(direct_vm, PAGE)
+    mock_judge(direct_vm, "S1.1")
     contract = deploy(direct_deploy, [URL])
     ruling = contract.get_result()
     assert ruling["verdict"] == "approve", ruling
     assert PAGE in ruling["reasoning"]
     assert contract.get_web_evidence() == {URL: hashlib.sha256(PAGE.encode()).hexdigest()}
     assert direct_vm.run_validator()
+    proposal = {"score":90,"confidence":88,"verdict":"approve","reasoning":"Paid",
+                "hashes":contract.get_web_evidence(),"citations":{"S1.1":[URL, "Invented text"]}}
+    assert not direct_vm.run_validator(leader_result=proposal)
+    proposal["citations"] = {"S1.1":[URL,PAGE]}
+    assert direct_vm.run_validator(leader_result=proposal)
+    assert not direct_vm.run_validator(leader_result={**proposal,"score":70})
     direct_vm.clear_mocks()
     direct_vm.mock_web(URL, {"body": PAGE + " Later updated."})
     direct_vm.mock_llm("Later updated", model_reply({"score": 90, "confidence": 88,
-                       "reasoning": "Same verdict", "citations": [{"url": URL, "quote": PAGE}]}))
+                       "reasoning": "Same verdict", "citations": ["S1.1"]}))
     assert not direct_vm.run_validator()
 
 
-def test_unsubstantiated_quote_withholds_verdict(direct_vm, direct_deploy):
+def test_unknown_ref_withholds_verdict(direct_vm, direct_deploy):
     mock_judge(direct_vm, "Paid a million")
     assert deploy(direct_deploy, [URL]).get_result()["verdict"] == "needs_review"
 
@@ -71,10 +77,54 @@ def test_web_pass_fail_separates_missing_proof_from_evaluator_failure(direct_vm,
         direct_vm.mock_web(URL, {"body": "Escrow funded."})
         direct_vm.mock_llm("Escrow funded", model_reply({
             "score": 48, "confidence": 97, "reasoning": "Escrow funding does not prove a payout.",
-            "citations": [{"url": URL, "quote": "Escrow funded." if scenario == "inconclusive" else "Not on the page"}]
+            "citations": ["S1.1" if scenario == "inconclusive" else "S1.99"]
         }))
     contract = direct_deploy("contracts/acp_evaluator.py", "Check the payout", URL, "Prove payment",
         json.dumps({"decision_policy": "pass-fail", "web": {"domains": ["records.genlayer.com"], "urls": urls}}))
     result = contract.get_result()
     assert (result["verdict"], result["success"]) == (expected, success), result
+    assert direct_vm.run_validator()
+
+def test_credit_with_three_sources_and_independent_citations(direct_vm, direct_deploy):
+    urls = [URL + suffix for suffix in ("/pr", "/status", "/index")]
+    pages = ["PR #14 by AndreyJackKali, worker wallet 0x1234, merged.",
+             "Mirror. See the same credit index.",
+             "Unrelated entry. " * 650 + "AndreyJackKali proof credit final for PR #14."]
+    for url, page in zip(urls, pages):
+        direct_vm.mock_web(url, {"body": page})
+    reply = {"score": 92, "confidence": 95, "reasoning": "Merged work and final credit are attributed to the same author."}
+    # Require the late ledger passage to have reached the judge, even though the middle page is redundant.
+    direct_vm.mock_llm("AndreyJackKali proof credit final", model_reply({**reply, "citations": ["S1.1","S3.41"]}))
+    contract = direct_deploy("contracts/acp_evaluator.py", "Verify proof credit for AndreyJackKali",
+        "PR #14, wallet 0x1234", "Prove final credit and merge. Payment proof is unnecessary.",
+        json.dumps({"decision_policy":"pass-fail", "web":{"domains":["records.genlayer.com"], "urls":urls}}))
+    result = contract.get_result()
+    assert result["verdict"] == "approve", result
+    assert "worker wallet 0x1234" in result["reasoning"]
+    assert "AndreyJackKali proof credit final" in result["reasoning"]
+    assert len(contract.get_web_evidence()) == 3
+    assert direct_vm.run_validator()
+
+
+def test_repairs_refs_without_changing_score_or_recapturing_page(direct_vm, direct_deploy):
+    direct_vm.mock_web(URL, {"body":PAGE})
+    direct_vm.mock_llm("You are evaluating", model_reply({"score":69, "confidence":90,
+        "reasoning":"Only partial proof.", "citations":["S1.99"]}))
+    direct_vm.mock_llm("Select passage IDs for the fixed judgment", model_reply({
+        "score":100, "reasoning":"New judgment", "citations":["S1.1"]}))
+    contract = direct_deploy("contracts/acp_evaluator.py", "Check public proof", URL, "Require all conditions",
+        json.dumps({"decision_policy":"pass-fail", "web":{"domains":["records.genlayer.com"],"urls":[URL]}}))
+    result = contract.get_result()
+    assert (result["verdict"], result["score"]) == ("reject",69), result
+    assert PAGE in result["reasoning"] and "New judgment" not in result["reasoning"]
+    assert direct_vm.run_validator()
+
+
+def test_unavailable_context_does_not_count_as_worker_failure(direct_vm, direct_deploy):
+    direct_vm.mock_web(URL, {"body":"Sign in to see this page."})
+    direct_vm.mock_llm("You are evaluating", model_reply({"score":0,"confidence":50,
+        "reasoning":"Content unavailable.","citations":["S1.1"],"missing_context":True}))
+    contract = direct_deploy("contracts/acp_evaluator.py", "Verify payment", URL, "Require a receipt",
+        json.dumps({"decision_policy":"pass-fail", "web":{"domains":["records.genlayer.com"],"urls":[URL]}}))
+    assert contract.get_result()["verdict"] == "error"
     assert direct_vm.run_validator()

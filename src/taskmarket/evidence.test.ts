@@ -33,12 +33,12 @@ const task = {
   platformFeeBps: 0,
 };
 function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "offline", description = task.description, mode = "claim",
-  policy?: keyof typeof bountyEntryIssues) {
+  policy?: keyof typeof bountyEntryIssues, generic?: {name:string; bytes?:Uint8Array}) {
   const contents = "A public guide.";
-  const file = policy === "encoding" ? Uint8Array.of(255) : stringToBytes(contents);
+  const file = generic?.bytes ?? (policy === "encoding" ? Uint8Array.of(255) : stringToBytes(contents));
   const item = {
-    fileName: "guide.md",
-    mimeType: policy === "media" ? "image/png" : "text/markdown",
+    fileName: generic?.name ?? "guide.md",
+    mimeType: generic ? "application/octet-stream; charset=utf-8" : policy === "media" ? "image/png" : "text/markdown",
     sizeBytes: policy === "size" ? 48*1024+1 : file.length,
     sha256Hash: sha256(file),
     keccak256Hash: keccak256(file),
@@ -129,6 +129,17 @@ describe("public evidence", () => {
     expect((await collectEvidence(job,source,async()=>123n)).description).toBe(description);
     publicData("none",description+" Changed after assignment.");
     await expect(collectEvidence(job,source,async()=>123n)).rejects.toThrow("terms differ");
+  });
+  it("reads a generic Markdown attachment only after verifying its bytes and text format", async () => {
+    const read = (name:string, bytes?:Uint8Array, tamper:"none"|"file"="none") => {
+      const {source} = publicData(tamper,task.description,"claim",undefined,{name,bytes});
+      return collectEvidence({id,agreement} as Job,source,async()=>23n);
+    };
+    expect((await read("briefing.MD")).files[0].text).toBe("A public guide.");
+    await expect(read("guide.pdf")).rejects.toThrow("media type");
+    await expect(read("guide.md",Uint8Array.of(255))).rejects.toThrow("UTF-8");
+    await expect(read("guide.md",Uint8Array.of(65,0,66))).rejects.toThrow("media type");
+    await expect(read("briefing.md",undefined,"file")).rejects.toThrow("submitted bytes");
   });
   it("pins published terms, canonical manifest, file bytes and the verified submission", async () => {
     const { source, submitTx, contents } = publicData("none");
