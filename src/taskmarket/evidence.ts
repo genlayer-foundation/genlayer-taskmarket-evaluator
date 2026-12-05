@@ -4,6 +4,8 @@ import {
   address,
   api,
   chainId,
+  claimMode,
+  bountyMode,
   diamond,
   digest,
   hash,
@@ -13,6 +15,7 @@ import {
   type Evidence,
   type Job,
 } from "./model.js";
+import { verifiedPosting } from "./tempo.js";
 import { matchesTaskDescription } from "./description.js";
 
 export class SourceNotFound extends Error {}
@@ -155,7 +158,10 @@ async function validatedTask(job: Job, requester: Source["requester"], evaluator
     );
   if (job.postedDescriptionHash ? digest(t.description) !== job.postedDescriptionHash : !matchesTaskDescription(t.description, job.agreement))
     throw new Review("Published task terms differ from enrolled terms");
-  return t;
+  const funding = hash.safeParse(t.escrowTxHash);
+  const posting = funding.success ? await verifiedPosting(job.id, requester,
+    t.mode === "bounty" ? bountyMode : claimMode, funding.data) : undefined;
+  return {...t, posting};
 }
 async function submissions(id: string) {
   const rows = z.array(subSchema).parse(await json(id + "/submissions"));
@@ -180,7 +186,7 @@ export async function collectBounty(job: Job, requester: Source["requester"], ev
   return entries.sort((a,b) => a.submitBlock === b.submitBlock ? a.submitTx.localeCompare(b.submitTx) :
     BigInt(a.submitBlock) < BigInt(b.submitBlock) ? -1 : 1);
 }
-async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>>, sub: z.infer<typeof subSchema>, source: Source, block: bigint): Promise<Evidence & {entryIssue?: BountyEntryIssue}> {
+async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTask>>, sub: z.infer<typeof subSchema>, source: Source, block: bigint): Promise<Evidence & {entryIssue?: BountyEntryIssue}> {
   const raw = await bytes(endpoint(job.id + "/submissions/" + sub.id + "/manifest"), 32000);
   if (keccak256(raw) !== source.deliverable) throw new Review("Manifest differs from Tempo commitment");
   const manifest = textDecoder.decode(raw);
@@ -190,6 +196,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof taskDetail>
     diamond,
     taskId: job.id,
     ...source,
+    ...(t.posting && {posting:t.posting}),
     description: t.description,
     briefHash: digest(t.description),
     submissionId: sub.id,

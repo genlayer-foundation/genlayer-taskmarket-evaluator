@@ -104,6 +104,7 @@ export type Evidence = {
   evaluator: Address;
   description: string;
   briefHash: Hash;
+  posting?: {tx:Hash; at:string};
   deliverable: Hash;
   submitTx: Hash;
   submitBlock: string;

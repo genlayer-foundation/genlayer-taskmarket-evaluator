@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { keccak256, sha256, stringToBytes } from "viem";
+import { keccak256, sha256, stringToBytes, parseAbi, encodeEventTopics, encodeAbiParameters } from "viem";
 import { collectBounty, collectEvidence } from "./evidence.js";
 import { discover } from "./inbox.js";
 import { example, fixtureAddress } from "./demo.js";
-import { api, chainId, digest, bountyEntryIssues, Review, type Job } from "./model.js";
+import { verifiedPosting } from "./tempo.js";
+import { api, chainId, claimMode, diamond, digest, bountyEntryIssues, Review, type Job } from "./model.js";
 import type { Journal } from "./store.js";
 import { taskDescription } from "./description.js";
 
@@ -73,6 +74,25 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "
   return { source, submitTx, contents };
 }
 describe("public evidence", () => {
+  it("derives posting time only from a matching creation event and its own block", async () => {
+    const tx=digest("create"), blockHash=digest("creation block");
+    const abi=parseAbi(["event TaskCreated(bytes32 indexed taskId,address indexed requester,uint256 reward,bytes4 indexed mode,uint256 expiryTime,bool stakeRequired,uint16 stakeBps)"]);
+    const event={address:diamond,topics:encodeEventTopics({abi,eventName:"TaskCreated",args:{taskId:id,requester,mode:claimMode}}),
+      data:encodeAbiParameters([{type:"uint256"},{type:"uint256"},{type:"bool"},{type:"uint16"}],[100n,900n,false,0])};
+    const receipt={status:"success",transactionHash:tx,blockHash,logs:[event]};
+    const getTransactionReceipt=vi.fn().mockResolvedValue(receipt), getBlock=vi.fn().mockResolvedValue({timestamp:97n});
+    const io={getTransactionReceipt,getBlock} as unknown as Parameters<typeof verifiedPosting>[4];
+    expect(await verifiedPosting(id,requester,claimMode,tx,io)).toEqual({tx,at:new Date(97000).toISOString()});
+    expect(getBlock).toHaveBeenCalledWith({blockHash});
+    for (const bad of [{...receipt,status:"reverted"},{...receipt,transactionHash:digest("other")},{...receipt,logs:[]},
+      {...receipt,logs:[{...event,address:worker}]}]) {
+      getTransactionReceipt.mockResolvedValue(bad);
+      expect(await verifiedPosting(id,requester,claimMode,tx,io)).toBeUndefined();
+    }
+    getTransactionReceipt.mockResolvedValue(receipt);
+    expect(await verifiedPosting(id,worker,claimMode,tx,io)).toBeUndefined();
+    expect(await verifiedPosting(digest("different task"),requester,claimMode,tx,io)).toBeUndefined();
+  });
   it("verifies a bounty entry without a claim and waits for the full onchain count", async () => {
     const bounty = {...agreement, mode:"bounty" as const};
     const f = publicData("none",taskDescription(bounty),"bounty");

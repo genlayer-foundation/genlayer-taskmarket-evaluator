@@ -196,6 +196,19 @@ async function receipt(tx: Hash) {
   if (r.status !== "success") throw new Review("Tempo transaction reverted: " + tx);
   return r;
 }
+// A relative deadline in the brief can start before the worker claims or submits.
+export async function verifiedPosting(id: Hash, requester: Address, mode: Hash, tx: Hash, io = client) {
+  const receipt = await io.getTransactionReceipt({hash:tx});
+  const creations = parseEventLogs({
+    abi:parseAbi(["event TaskCreated(bytes32 indexed taskId,address indexed requester,uint256 reward,bytes4 indexed mode,uint256 expiryTime,bool stakeRequired,uint16 stakeBps)"]),
+    logs:receipt.logs.filter(log => log.address.toLowerCase() === diamond.toLowerCase()),
+  }).filter(log => log.args.taskId === id && address.parse(log.args.requester) === requester && log.args.mode === mode);
+  if (receipt.status !== "success" || receipt.transactionHash !== tx || creations.length !== 1)
+    return; // A funding or top-up transaction alone does not establish when the task was posted.
+  const block = await io.getBlock({blockHash:receipt.blockHash});
+  return {tx, at:new Date(Number(block.timestamp) * 1000).toISOString()};
+}
+
 export async function deadlineFromTransaction(tx: Hash, windowSeconds: number) {
   const r = await receipt(tx);
   const block = await client.getBlock({ blockHash: r.blockHash });

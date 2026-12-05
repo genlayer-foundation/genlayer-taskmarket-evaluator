@@ -40,6 +40,7 @@ export function inputs(job: Job, j: Judgment) {
     tempoChainId: e.chainId,
     diamond: e.diamond,
     worker: e.worker,
+    ...(j.passageEvidence && e.posting && {taskPostedAtUTC:e.posting.at, taskCreationTx:e.posting.tx}),
     ...(j.taskExpiresAtUTC && {taskExpiresAtUTC:j.taskExpiresAtUTC}),
     ...(j.submittedAtUTC && {submittedAtUTC:j.submittedAtUTC}),
     briefHash: e.briefHash,

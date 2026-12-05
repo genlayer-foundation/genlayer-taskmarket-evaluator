@@ -111,8 +111,8 @@ Return strict JSON with:
 """
 
             if metadata.get("worker"):
-                facts = {k: metadata[k] for k in ("worker", "taskId", "submitTx", "taskExpiresAtUTC", "submittedAtUTC") if k in metadata}
-                eval_prompt += "\nVerified Taskmarket case facts: " + json.dumps(facts) + "\nUse the recorded worker wallet for attribution when the brief requires it."
+                facts = {k: metadata[k] for k in ("worker", "taskId", "submitTx", "taskPostedAtUTC", "taskCreationTx", "taskExpiresAtUTC", "submittedAtUTC") if k in metadata}
+                eval_prompt += "\nVerified Taskmarket case facts: " + json.dumps(facts) + "\nFor attribution use the recorded worker wallet. Measure deadlines relative to posting from taskPostedAtUTC. The marketplace expiry may be later than a deadline in the brief."
 
             if pass_fail:
                 eval_prompt += """
