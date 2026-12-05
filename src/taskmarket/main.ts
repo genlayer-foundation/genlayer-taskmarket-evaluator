@@ -148,7 +148,22 @@ async function main() {
         "Usage: serve | demo | preflight | prepare-signer | record-closed-bounty TASK_ID | describe BRIEF.json | track TASK_ID BRIEF.json | show TASK_ID | record-requester-rejection TASK_ID TIMEOUT_TX REJECTION_TX | pilot | work | once",
       );
     db.takeWorkerLock();
-    await tempo.preflight();
+    const reportStartup = (state: string) => {
+      if (command === "work" && process.env.TASKMARKET_WORKER_STATUS)
+        writeFileSync(process.env.TASKMARKET_WORKER_STATUS, state);
+    };
+    reportStartup("starting");
+    for (;;) {
+      try {
+        await tempo.preflight();
+        break;
+      } catch (error) {
+        if (command !== "work" || !(error instanceof tempo.DiscoveryUnavailable)) throw error;
+        reportStartup("waiting-for-taskmarket");
+        console.error(error.message + ". Retrying in 30 seconds.");
+        await delay(30_000);
+      }
+    }
     process.env.TASKMARKET_HOME ??= resolve(operatorHome, "evaluator");
     const key = hash.parse(process.env.GENLAYER_PRIVATE_KEY ?? readFileSync(keyFile, "utf8").trim());
     if (command === "pilot") process.env.TASKMARKET_HOME = resolve("data/pilot/evaluator");
@@ -178,6 +193,7 @@ async function main() {
     if (offer && !buyers.size)
       throw new Error("Specify the requester addresses eligible for automatic enrollment");
     const assignments = !offer && (command === "work" || command === "once") ? new Assignments(db,wallet) : undefined;
+    reportStartup("ready");
     let cursor: string | undefined;
     do {
       if (assignments && !assignmentPoll) {

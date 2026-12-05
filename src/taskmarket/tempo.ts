@@ -64,11 +64,15 @@ const events = parseAbi([
   "event TaskExpired(bytes32 indexed taskId,address indexed requester,uint256 refundAmount)",
 ]);
 const at = { abi, address: diamond } as const;
-export async function preflight() {
-  const discovery = fetch(new URL("/trpc/network.info", api), {
+export class DiscoveryUnavailable extends Error {
+  constructor() { super("Taskmarket network discovery is unavailable"); }
+}
+export async function readNetworkInfo(fetcher: typeof fetch = fetch) {
+  return fetcher(new URL("/trpc/network.info", api), {
     signal: AbortSignal.timeout(15000),
-  }).then(async (res) => {
-    if (!res.ok) throw new Error("Taskmarket network information unavailable");
+  }).catch(() => undefined).then(async (res) => {
+    if (!res || res.status === 429 || res.status >= 500) return null;
+    if (!res.ok) throw new Error("Taskmarket network information rejected");
     return z
       .object({
         result: z.object({
@@ -88,8 +92,10 @@ export async function preflight() {
       .parse(await res.json())
       .result.data.chains.find((c) => c.chainId === chainId);
   });
+}
+export async function preflight() {
   const [config, network, revision, ...facets] = await Promise.all([
-    discovery,
+    readNetworkInfo(),
     client.getChainId(),
     client.readContract({ ...at, functionName: "diamondVersion" }),
     ...[
@@ -99,14 +105,14 @@ export async function preflight() {
       client.readContract({ ...at, functionName: "facetAddress", args: [toFunctionSelector(sig)] }),
     ),
   ]);
+  if (network !== chainId || Number(revision) !== 31 || facets.includes(zeroAddress))
+    throw new Error("Incompatible Tempo deployment");
+  if (config === null) throw new DiscoveryUnavailable();
   if (
     config?.contractAddress !== diamond.toLowerCase() ||
     config.tokenAddress !== token ||
     config.tokenSymbol !== "OUSD" ||
-    config.paymentMethod !== "mpp-tempo" ||
-    network !== chainId ||
-    Number(revision) !== 31 ||
-    facets.includes(zeroAddress)
+    config.paymentMethod !== "mpp-tempo"
   )
     throw new Error("Incompatible Tempo deployment");
   return {
