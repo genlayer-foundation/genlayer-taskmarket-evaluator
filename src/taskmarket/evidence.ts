@@ -246,5 +246,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     }
     files.push({ name: e.fileName, keccak256: e.keccak256Hash, text });
   }
-  return {...evidence, files: entryIssue ? [] : files, ...(entryIssue && {entryIssue})};
+  if (entryIssue) return {...evidence, files:[], entryIssue};
+  const publicFiles = entries.map(e => ({name:e.fileName, bytes:e.sizeBytes, mime:e.mimeType}));
+  return {...evidence, files, publicFiles};
 }

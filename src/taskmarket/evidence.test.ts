@@ -155,7 +155,9 @@ describe("public evidence", () => {
       const {source} = publicData(tamper,task.description,"claim",undefined,{name,bytes});
       return collectEvidence({id,agreement} as Job,source,async()=>23n);
     };
-    expect((await read("briefing.MD")).files[0].text).toBe("A public guide.");
+    const verified = await read("briefing.MD");
+    expect(verified.files[0].text).toBe("A public guide.");
+    expect(verified.publicFiles).toEqual([{name:"briefing.MD",bytes:15,mime:"application/octet-stream; charset=utf-8"}]);
     await expect(read("guide.pdf")).rejects.toThrow("media type");
     await expect(read("guide.md",Uint8Array.of(255))).rejects.toThrow("UTF-8");
     await expect(read("guide.md",Uint8Array.of(65,0,66))).rejects.toThrow("media type");

@@ -105,6 +105,7 @@ export type Evidence = {
   description: string;
   briefHash: Hash;
   posting?: {tx:Hash; at:string};
+  publicFiles?: {name:string; bytes:number; mime:string}[];
   deliverable: Hash;
   submitTx: Hash;
   submitBlock: string;
