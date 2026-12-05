@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -48,3 +49,26 @@ jobs:
         run: python3 -m unittest discover -s deploy/aws -p 'test_*.py'
       - run: npm ci && npm run build
         working-directory: dashboard
+
+  release:
+    name: Deploy evaluator and website
+    if: vars.INTERNET_COURT_DELIVERY == 'enabled' && github.repository == 'genlayer-foundation/genlayer-taskmarket-evaluator' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [lint-contract, test-direct, typecheck-and-test-ts]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    concurrency:
+      group: internet-court-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
+        with:
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::245374728431:role/InternetCourtTaskmarketPublisher
+          allowed-account-ids: '245374728431'
+      - run: python3 deploy/aws/publish.py

@@ -16,6 +16,34 @@ case "$network" in
     ;;
   *) exit 2 ;;
 esac
+run_containers() (
+  config=$(mktemp -d)
+  trap 'rm -rf -- "$config"' EXIT
+  aws ecr get-login-password | docker --config "$config" login --username AWS --password-stdin "${IMAGE%%/*}"
+  docker --config "$config" pull "$IMAGE"
+  registry_args=(--log-opt max-size=10m --log-opt max-file=3 --security-opt no-new-privileges --cap-drop ALL)
+  state_args=(-v "$root/state:/state" -e TASKMARKET_DB=/state/taskmarket.sqlite -e TASKMARKET_SETTLEMENT_NETWORK="$network")
+  # Only the worker receives signing credentials. Bind the ledger to the host loopback for SSM access.
+  for name in "taskmarket-worker$suffix" "taskmarket-ledger$suffix"; do
+    if docker container inspect "$name" >/dev/null 2>&1; then
+      docker stop --time 45 "$name"
+      docker rm "$name"
+    fi
+  done
+  docker run -d --name "taskmarket-worker$suffix" --restart unless-stopped "${registry_args[@]}" "${state_args[@]}" \
+    -e TASKMARKET_WORKER_STATUS=/tmp/taskmarket-worker-status -v "$root/live:/run/taskmarket-live:ro" \
+    -v "$root/keys/evaluator:/app/data/$wallet_dir/evaluator" -v "$root/keys/bradbury.key:/app/data/$wallet_dir/bradbury.key:ro" \
+    "$IMAGE" node dist/src/taskmarket/main.js work
+  docker run -d --name "taskmarket-ledger$suffix" --restart unless-stopped "${registry_args[@]}" "${state_args[@]}" \
+    -p "127.0.0.1:$port:3000" "$IMAGE"
+)
+
+if [[ ${1:-} == --containers-only ]]; then
+  [[ $# == 1 && -s "$root/state/taskmarket.sqlite" && -s "$root/keys/evaluator/keystore.json" && -s "$root/keys/bradbury.key" && -S "$root/live/publish.sock" ]]
+  run_containers
+  exit
+fi
+[[ $# == 0 ]]
 install -d -m 0700 "$root" "$root/keys" "$root/state"
 aws s3 cp "s3://$BUCKET/release/host.py" /usr/local/sbin/taskmarket-host.next --only-show-errors
 chmod 0700 /usr/local/sbin/taskmarket-host.next
@@ -49,25 +77,7 @@ UNIT
 systemctl daemon-reload
 systemctl enable "taskmarket-publisher$suffix.service"
 systemctl restart "taskmarket-publisher$suffix.service"
-config=$(mktemp -d)
-trap 'rm -rf -- "$config"' EXIT
-aws ecr get-login-password | docker --config "$config" login --username AWS --password-stdin "${IMAGE%%/*}"
-docker --config "$config" pull "$IMAGE"
-registry_args=(--log-opt max-size=10m --log-opt max-file=3 --security-opt no-new-privileges --cap-drop ALL)
-state_args=(-v "$root/state:/state" -e TASKMARKET_DB=/state/taskmarket.sqlite -e TASKMARKET_SETTLEMENT_NETWORK="$network")
-# Only the worker receives signing credentials. Bind the ledger to the host loopback for SSM access.
-for name in "taskmarket-worker$suffix" "taskmarket-ledger$suffix"; do
-  if docker container inspect "$name" >/dev/null 2>&1; then
-    docker stop --time 45 "$name"
-    docker rm "$name"
-  fi
-done
-docker run -d --name "taskmarket-worker$suffix" --restart unless-stopped "${registry_args[@]}" "${state_args[@]}" \
-  -v "$root/live:/run/taskmarket-live:ro" \
-  -v "$root/keys/evaluator:/app/data/$wallet_dir/evaluator" -v "$root/keys/bradbury.key:/app/data/$wallet_dir/bradbury.key:ro" \
-  "$IMAGE" node dist/src/taskmarket/main.js work
-docker run -d --name "taskmarket-ledger$suffix" --restart unless-stopped "${registry_args[@]}" "${state_args[@]}" \
-  -p "127.0.0.1:$port:3000" "$IMAGE"
+run_containers
 if [[ "$network" == tempo-mainnet ]]; then
   install -d /etc/systemd/system/taskmarket-monitor.service.d
   printf '%s\n' '[Service]' 'Environment=MONITOR_MAINNET=1' > /etc/systemd/system/taskmarket-monitor.service.d/mainnet.conf

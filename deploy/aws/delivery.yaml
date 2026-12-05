@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Internet Court application delivery and health access from Foundation GitHub main
+Parameters:
+  InstanceId: {Type: AWS::EC2::Instance::Id}
+  InstanceRole: {Type: String}
+Resources:
+  AppRelease:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: InternetCourtTaskmarketRelease
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: '2.2'
+        description: Replace only the existing Internet Court application containers
+        parameters:
+          commit: {type: String, allowedPattern: '^[a-f0-9]{40}$'}
+          request: {type: String, allowedPattern: '^[a-f0-9]{32}$'}
+        mainSteps:
+          - action: aws:runShellScript
+            name: release
+            inputs:
+              timeoutSeconds: '900'
+              runCommand: ["AWS_DEFAULT_REGION=us-east-1 /usr/local/sbin/taskmarket-release '{{ commit }}' '{{ request }}'"]
+  HostStatusWriter:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: InternetCourtApplicationStatus
+      Roles: [!Ref InstanceRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: s3:PutObject
+            Resource:
+              - !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-${AWS::AccountId}-${AWS::Region}/delivery/health.json'
+              - !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-${AWS::AccountId}-${AWS::Region}/delivery/receipts/*'
+  Monitor:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: InternetCourtTaskmarketMonitor
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Sub 'arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': repo:genlayer-foundation@212724007/genlayer-taskmarket-evaluator@1468715805:ref:refs/heads/main
+      Policies:
+        - PolicyName: ReadEvaluatorHealth
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-${AWS::AccountId}-${AWS::Region}/delivery/health.json'
+              - Effect: Allow
+                Action: cloudwatch:DescribeAlarms
+                Resource:
+                  - !Sub 'arn:aws:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:taskmarket-evaluator-testnet-*'
+                  - !Sub 'arn:aws:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:taskmarket-evaluator-progress-*'
+  Publisher:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: InternetCourtTaskmarketPublisher
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Sub 'arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': repo:genlayer-foundation@212724007/genlayer-taskmarket-evaluator@1468715805:ref:refs/heads/main
+      Policies:
+        - PolicyName: PublishEvaluatorApplication
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'ecr:GetAuthorizationToken', Resource: '*'}
+              - Effect: Allow
+                Action: ['ecr:BatchCheckLayerAvailability','ecr:InitiateLayerUpload','ecr:UploadLayerPart','ecr:CompleteLayerUpload','ecr:PutImage','ecr:DescribeImages','ecr:BatchGetImage','ecr:GetDownloadUrlForLayer']
+                Resource: !Sub 'arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/taskmarket-evaluator-testnet'
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${AppRelease}'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-${AWS::AccountId}-${AWS::Region}/delivery/receipts/*'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-receipts-${AWS::AccountId}-${AWS::Region}/index.html'
+                  - !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-receipts-${AWS::AccountId}-${AWS::Region}/case.html'
+                  - !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-receipts-${AWS::AccountId}-${AWS::Region}/explorer.html'
+                  - !Sub 'arn:aws:s3:::taskmarket-evaluator-testnet-receipts-${AWS::AccountId}-${AWS::Region}/assets/*'

@@ -1,0 +1,19 @@
+name: Evaluator health
+on: workflow_dispatch
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  inspect:
+    if: github.repository == 'genlayer-foundation/genlayer-taskmarket-evaluator' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
+        with:
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::245374728431:role/InternetCourtTaskmarketMonitor
+          allowed-account-ids: '245374728431'
+      - run: python3 deploy/aws/read_health.py

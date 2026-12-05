@@ -470,6 +470,7 @@ def progress_metrics(root, chain):
 
 def monitor(bucket):
     healthy, attention = 0, 0
+    samples = {}
     try:
         deployments = [(ROOT, 42431, "journal.sqlite", "", 4732)]
         if os.environ.get("MONITOR_MAINNET") == "1":
@@ -481,6 +482,12 @@ def monitor(bucket):
             db = sqlite3.connect((root / "state/taskmarket.sqlite").as_uri() + "?mode=ro", uri=True)
             try:
                 backup(db, bucket, root, object_name)
+                if os.environ.get("TASKMARKET_HEALTH_SNAPSHOT") == "1":
+                    cursor = db.execute("SELECT first_block,next_block FROM assignment_scans AS s JOIN assignment_worker AS w ON w.wallet=s.wallet WHERE w.id=1").fetchone()
+                    overdue = db.execute("SELECT count(*) FROM assignment_queue WHERE retry_at<=?", (int(datetime.datetime.now().timestamp()*1000),)).fetchone()[0]
+                    samples["tempo-mainnet" if suffix else "tempo-testnet"] = {
+                        "firstBlock":cursor[0] if cursor else None,"nextBlock":cursor[1] if cursor else None,
+                        "overdueRetries":overdue,"backupVerified":True}
                 rows = db.execute("SELECT record FROM jobs WHERE json_extract(record, '$.phase') != 'settled'")
                 if any(approaching_deadline(json.loads(row[0]), chain) for row in rows):
                     attention = 1
@@ -494,6 +501,14 @@ def monitor(bucket):
                 db.close()
             processes = command("docker", "inspect", "--format", "{{.State.Running}}",
                                 "taskmarket-worker" + suffix, "taskmarket-ledger" + suffix).splitlines()
+            if os.environ.get("TASKMARKET_HEALTH_SNAPSHOT") == "1":
+                state = subprocess.run(["docker","exec","taskmarket-worker"+suffix,"sh","-c",
+                    'if [ -z "$TASKMARKET_WORKER_STATUS" ]; then echo legacy; else cat "$TASKMARKET_WORKER_STATUS"; fi'],
+                    text=True,capture_output=True,timeout=8)
+                value = state.stdout.strip()
+                startup = value if state.returncode == 0 and value in ("ready","legacy","waiting-for-taskmarket","starting") else "unavailable"
+                samples["tempo-mainnet" if suffix else "tempo-testnet"]["worker"] = startup
+                services_healthy &= startup in ("ready","legacy")
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/evaluations", timeout=5) as response:
                 services_healthy &= processes == ["true", "true"] and response.status == 200 and worker_has_lock(root)
         publish_receipts(evaluations, os.environ["RECEIPTS_BUCKET"], unsettled, in_progress, closed, eligibility)
@@ -506,6 +521,17 @@ def monitor(bucket):
             metrics.extend(progress_metrics(root, chain))
         command("aws", "cloudwatch", "put-metric-data", "--namespace", "GenLayer/Taskmarket",
                 "--metric-data", json.dumps(metrics))
+        if os.environ.get("TASKMARKET_HEALTH_SNAPSHOT") == "1":
+            snapshot = {"sampledAt":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        "healthy":bool(healthy),"needsAttention":bool(attention),"networks":samples}
+            for metric in metrics:
+                network = next((d["Value"] for d in metric["Dimensions"] if d["Name"] == "Network"), None)
+                if network in samples:
+                    samples[network][metric["MetricName"]] = metric["Value"]
+            with tempfile.NamedTemporaryFile(mode="w") as f:
+                json.dump(snapshot, f)
+                f.flush()
+                command("aws","s3","cp",f.name,"s3://"+bucket+"/delivery/health.json","--only-show-errors")
     if not healthy:
         raise RuntimeError("Evaluator did not pass its health check")
 
