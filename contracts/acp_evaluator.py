@@ -2,6 +2,7 @@
 
 import genlayer as gl
 from genlayer.types import u8
+from datetime import datetime
 import hashlib
 import json
 import re
@@ -39,6 +40,31 @@ def select_passages(text, anchors):
                 selected.add(j)
             if len(selected) == 20:
                 return [(n + 1, passages[n]) for n in sorted(selected)], True
+
+
+def intervals_from_posting(posted_at, texts):
+    if not posted_at:
+        return {}
+    posted = datetime.fromisoformat(posted_at)
+    intervals = {}
+    pattern = r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})"
+    for text in texts:
+        for value in re.findall(pattern, text):
+            if value in intervals:
+                continue
+            try:
+                delta = datetime.fromisoformat(value) - posted
+            except ValueError:
+                continue
+            elapsed_us = (delta.days * 86400 + delta.seconds) * 1000000 + delta.microseconds
+            seconds, fraction = divmod(abs(elapsed_us), 1000000)
+            hours, remainder = divmod(seconds, 3600)
+            minutes, seconds_left = divmod(remainder, 60)
+            fraction_text = f".{fraction:06d}".rstrip("0") if fraction else ""
+            intervals[value] = f"{hours}h {minutes}m {seconds_left}{fraction_text}s " + ("after posting" if elapsed_us >= 0 else "before posting")
+            if len(intervals) >= 64:
+                return intervals
+    return intervals
 
 
 def citation_error(refs, catalog):
@@ -209,6 +235,14 @@ what the submitted evidence actually establishes. A redundant page needs no cita
 or invent IDs. The contract attaches the original passages.
 PUBLIC SOURCES:
 """ + json.dumps(sources)
+                offsets = intervals_from_posting(metadata.get("taskPostedAtUTC"),
+                    [passage for _, passage in catalog.values()] + [metadata.get("submittedAtUTC", "")])
+                if offsets:
+                    prompt += """
+Exact elapsed times calculated from the verified posting timestamp (UTC). Use these values when
+judging or reporting time limits. Match each event to its cited source. An interval alone does not
+prove what happened at that time. In the explanation use the given interval or quote the two UTC timestamps.
+""" + json.dumps(offsets)
                 if pass_fail:
                     prompt += """
 List every mandatory condition from the brief and rubric in a requirements array. Each item must have

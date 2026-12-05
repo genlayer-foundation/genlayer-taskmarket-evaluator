@@ -142,3 +142,20 @@ def test_a_missing_mandatory_condition_cannot_receive_a_passing_web_score(direct
     assert result["verdict"] == "reject" and result["score"] < 70
     assert "verified account age" in result["reasoning"]
     assert direct_vm.run_validator()
+
+
+@pytest.mark.parametrize("event_at, expected_offset, score, verdict", [
+    ("2026-12-05T05:09:36Z", "5h 14m 46s after posting", 95, "approve"),
+    ("2026-12-06T00:09:36Z", "24h 14m 46s after posting", 35, "reject"),
+    ("2026-12-04T22:54:50Z", "1h 0m 0s before posting", 35, "reject"),
+])
+def test_midnight_and_deadline_offsets(direct_vm, direct_deploy, event_at, expected_offset, score, verdict):
+    direct_vm.mock_web(URL, {"body":"Merged at " + event_at})
+    direct_vm.mock_llm(expected_offset, model_reply({"score":score,"confidence":96,"reasoning":expected_offset,
+        "requirements":[{"condition":"merge within 24 hours","status":"met" if verdict == "approve" else "contradicted"}],
+        "citations":["S1.1"]}))
+    contract = direct_deploy("contracts/acp_evaluator.py", "Prove a merge within 24 hours after posting.", URL, "Check timing.",
+        json.dumps({"decision_policy":"pass-fail", "worker":"0x1234", "taskPostedAtUTC":"2026-12-04T23:54:50.000Z",
+                    "web":{"domains":["records.genlayer.com"],"urls":[URL]}}))
+    assert contract.get_result()["verdict"] == verdict, contract.get_result()
+    assert direct_vm.run_validator()
