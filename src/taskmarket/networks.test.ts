@@ -43,6 +43,31 @@ describe("Bradbury rulings for Tempo mainnet", () => {
     expect(JSON.parse(inputs(job, fresh)[3]).bradburyConsensus).toBe("0x0f4f0e05475723790e4a2ed0598370783c300926");
     expect(decide({...job, judgments:[{...original, ...fresh}]}).evidenceHash).not.toBe(job.decision.evidenceHash);
   });
+  it("pins proposal review across a whole new case and keeps existing juries on their original terms", async () => {
+    const {inputs,pinJuryPolicy} = await import("./bradbury.js");
+    const fresh = fixture("settled-pilot");
+    fresh.agreement.version = "genlayer-taskmarket/v2";
+    delete fresh.decision;
+    fresh.judgments = [{milestone:fresh.agreement.milestones[0].id}];
+    const save = vi.fn();
+    expect(await pinJuryPolicy(fresh,save)).toBe(0n);
+    expect(JSON.parse(inputs(fresh,fresh.judgments[0])[3]).comparison_policy).toBe("proposal-review/v1");
+    expect(await pinJuryPolicy(fresh,save)).toBe(0n);
+    expect(save).toHaveBeenCalledTimes(1);
+    const bounty = {...fresh,juryPolicy:undefined,agreement:{...fresh.agreement,mode:"bounty"}};
+    const limit = vi.fn().mockResolvedValueOnce(5n).mockResolvedValue(10n);
+    expect(await pinJuryPolicy(bounty,save,limit)).toBe(5n);
+    expect(await pinJuryPolicy(bounty,save,limit)).toBe(5n);
+    expect(limit).toHaveBeenCalledTimes(1);
+    expect(await pinJuryPolicy({...bounty,juryPolicy:undefined},save,limit)).toBe(10n);
+    expect(JSON.parse(inputs(bounty,bounty.judgments[0])[3]).ranked_bounty).toBe(true);
+    for (const field of ["signed","evmTx","tx","contract","result","finalJuryIssue"]) {
+      const old = {...bounty,juryPolicy:undefined,judgments:[{milestone:"first",[field]:"existing"},...bounty.judgments]};
+      expect(await pinJuryPolicy(old,save,limit)).toBe(0n);
+      expect(old.juryPolicy).toBeUndefined();
+      expect(JSON.parse(inputs(old,old.judgments[1])[3]).comparison_policy).toBeUndefined();
+    }
+  });
   it("requires explicit payment and ruling networks and a zero evaluator fee", async () => {
     vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-mainnet");
     vi.resetModules();

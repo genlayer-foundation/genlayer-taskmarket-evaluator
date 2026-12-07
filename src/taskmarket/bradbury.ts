@@ -20,7 +20,7 @@ import { address, commitment, entryEvidence, Review, rulingSchema, type Job, typ
 import { journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
 import { webSources } from "./webSources.js";
 import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
-import { bradburyDeployment, bradburyEndpoint, createBradburyClient, depositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
+import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedBountyRotations, targetBountyRotations, juryDepositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
 export const code = readFileSync(
   fileURLToPath(
@@ -52,7 +52,8 @@ export function inputs(job: Job, j: Judgment) {
     evidenceHash: commitment(e),
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
-    ...(j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
+    ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
+    ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
       && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
       web: { ...webSources(milestone.webDomains, [...(job.postedDescriptionHash && job.agreement.rubricVersion === "taskmarket-posted-brief-v1" ? [job.agreement.brief] : []), milestone.rubric, ...e.files.map(f => f.text)], j.passageEvidence === true),
@@ -166,8 +167,9 @@ async function connect() {
 }
 export async function bradburyPreflight(wallet?: Address) {
   const client = await connect();
-  const [fees, balance] = await Promise.all([
-    quoteJuryFees(wallet),
+  const bountyRotations = await fundedBountyRotations();
+  const [fees, bountyFees, balance] = await Promise.all([
+    quoteJuryFees(wallet), quoteJuryFees(wallet,bountyRotations),
     wallet ? evm.getBalance({ address: wallet }) : undefined,
   ]);
   return {
@@ -178,8 +180,25 @@ export async function bradburyPreflight(wallet?: Address) {
     depositGEN: formatEther(fees.feeValue),
     wallet,
     balanceGEN: balance === undefined ? undefined : formatEther(balance),
-    depositCovered: balance !== undefined && balance > fees.feeValue && fees.feeValue <= depositCeiling,
+    depositCovered: balance !== undefined && balance > fees.feeValue && fees.feeValue <= juryDepositCeiling(0n),
+    bounty: {targetRotations:Number(targetBountyRotations), rotations:Number(bountyRotations), depositGEN:formatEther(bountyFees.feeValue),
+      depositCovered:balance !== undefined && balance > bountyFees.feeValue && bountyFees.feeValue <= juryDepositCeiling(bountyRotations)},
   };
+}
+// Pin one policy for the whole case before the first signature. A journal restored with an
+// older jury must verify and finish every entry under the original policy.
+export async function pinJuryPolicy(job: Job, save: () => void, readRotations = fundedBountyRotations) {
+  if (!job.juryPolicy && job.agreement.version === "genlayer-taskmarket/v2" && !job.decision &&
+      job.judgments.every(j => !j.signed && !j.evmTx && !j.tx && !j.contract && !j.result && !j.finalJuryIssue)) {
+    if (job.agreement.mode === "bounty") job.fundedBountyRotations = Number(await readRotations());
+    job.juryPolicy = "proposal-review/v1";
+    save();
+  }
+  if (!job.juryPolicy || job.agreement.mode !== "bounty") return 0n;
+  const count = job.fundedBountyRotations;
+  if (count === undefined || !Number.isSafeInteger(count) || count < 0 || count > Number(targetBountyRotations))
+    throw new Review("Missing verified bounty rotation budget");
+  return BigInt(count);
 }
 export function bindRulingDeployment(j: Judgment) {
   if (j.bradburyPhase !== 3 && (j.signed || j.evmTx || j.tx || j.contract || j.result))
@@ -199,6 +218,7 @@ export async function bradbury(privateKey: Hash) {
   if (chain !== bradburyDeployment.chainId || (await broadcaster.getBlock({blockNumber:0n})).hash !== bradburyDeployment.genesis)
     throw new Error("Unexpected Bradbury broadcast network");
   return async (job: Job, j: Judgment, save: () => void, deadlineMs?: number) => {
+    const rotations = await pinJuryPolicy(job,save);
     bindRulingDeployment(j);
     const args = inputs(job, j);
     if (!j.signed && !j.tx) {
@@ -214,14 +234,14 @@ export async function bradbury(privateKey: Hash) {
           throw journaled;
         },
       };
-      const fees = await quoteJuryFees(account.address);
-      if (fees.feeValue > depositCeiling)
-        throw new Review("Quoted deposit exceeds the pilot ceiling of 3 test GEN per milestone");
+      const fees = await quoteJuryFees(account.address,rotations);
+      if (fees.feeValue > juryDepositCeiling(rotations))
+        throw new Error("Waiting for a Bradbury deposit quote within the " + formatEther(juryDepositCeiling(rotations)) + " test GEN limit");
       if ((await evm.getBalance({ address: account.address })) <= fees.feeValue)
         throw new Error("Waiting for Bradbury test GEN to cover the deposit and network fee");
       try {
         await client.deployContract({ account: signer, code:new Uint8Array(code), args:deploymentInputs(args),
-          fees, consensusMaxRotations:0 });
+          fees, consensusMaxRotations:Number(rotations) });
       } catch (error) {
         if (error !== journaled) throw error;
       }
@@ -243,7 +263,7 @@ export async function bradbury(privateKey: Hash) {
           const counts = await Promise.all([evm,broadcaster].flatMap(reader =>
             (["latest","pending"] as const).map(blockTag => reader.getTransactionCount({address:account.address,blockTag}))));
           if (counts.some(count => count !== nonce)) throw new Error("Waiting for the original Bradbury nonce to reconcile");
-          const fees = await quoteJuryFees(account.address);
+          const fees = await quoteJuryFees(account.address,rotations);
           const request = await refreshDeployment(j.signed,account.address,fees,price,block.timestamp,BigInt(Math.floor(deadlineMs/1000)));
           const estimate = await evm.estimateGas({...request,account:account.address});
           const gas = estimate * 2n;

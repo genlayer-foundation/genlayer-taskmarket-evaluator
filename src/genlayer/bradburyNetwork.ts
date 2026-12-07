@@ -31,16 +31,28 @@ export const juryFeeOptions = {
   rotations: [0n],
   totalMessageFees: 0n,
 };
+export const targetBountyRotations = 10n;
 export const depositCeiling = 3n * 10n ** 18n;
+export function juryDepositCeiling(rotations: bigint) {
+  if (rotations < 0n || rotations > targetBountyRotations) throw new Error("Unsupported jury rotation count");
+  // One execution budget per attempt plus room for protocol fees.
+  return rotations === 0n ? depositCeiling : (rotations + 2n) * 10n ** 18n;
+}
 
 const feeViews = parseAbi([
+  "function maxRotationsPerRound() view returns (uint256)",
   "function GENPerTimeUnit() view returns (uint256)",
   "function storageUnitPrice() view returns (uint256)",
   "function quoteGasPrice() view returns (uint256)",
   "function calculateRoundFees((uint256 leaderTimeunitsAllocation,uint256 validatorTimeunitsAllocation,uint256 appealRounds,uint256 executionBudgetPerRound,uint256 executionConsumed,uint256 totalMessageFees,uint256[] rotations,uint256 maxPriceGenPerTimeUnit,uint256 storageFeeMaxGasPrice,uint256 receiptFeeMaxGasPrice),uint256,uint256) view returns (uint256)",
 ]);
 const feeReader = createPublicClient({transport:http(bradburyEndpoint)});
-export async function quoteJuryFees(payer?: Address) {
+export async function fundedBountyRotations() {
+  const cap = await feeReader.readContract({address:testnetBradbury.feeManagerContract!.address,
+    abi:feeViews, functionName:"maxRotationsPerRound"});
+  return cap < targetBountyRotations ? cap : targetBountyRotations;
+}
+export async function quoteJuryFees(payer?: Address, rotations = 0n) {
   // The evaluator sets its execution budget explicitly. Quote the fixed distribution on one
   // block using bounded read gas and the actual payer, including when L2 gas prices spike.
   const block = await feeReader.getBlock();
@@ -55,7 +67,7 @@ export async function quoteJuryFees(payer?: Address) {
   const receiptPrice = quotedGasPrice > gasPrice ? quotedGasPrice : gasPrice;
   if (!receiptPrice) throw new Error("Missing Bradbury receipt gas price");
   const cap = (price:bigint) => (price * 12_000n + 9_999n) / 10_000n;
-  const distribution = createFeesDistribution({...juryFeeOptions,
+  const distribution = createFeesDistribution({...juryFeeOptions,rotations:[rotations],
     maxPriceGenPerTimeUnit:cap(timePrice),storageFeeMaxGasPrice:cap(storagePrice),receiptFeeMaxGasPrice:cap(receiptPrice)});
   const feeValue = await feeReader.readContract({...at,functionName:"calculateRoundFees",
     args:[distribution,BigInt(testnetBradbury.defaultNumberOfInitialValidators),0n]});

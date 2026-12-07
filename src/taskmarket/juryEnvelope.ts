@@ -2,7 +2,7 @@ import { testnetBradbury } from "genlayer-js/chains";
 import { decodeFunctionData, encodeFunctionData, keccak256, parseAbi, parseTransaction,
   recoverTransactionAddress, TransactionReceiptNotFoundError, zeroAddress,
   type Address, type Hash, type PublicClient, type TransactionSerializedLegacy } from "viem";
-import { bradburyDeployment, depositCeiling, juryFeeOptions, type quoteJuryFees } from "../genlayer/bradburyNetwork.js";
+import { bradburyDeployment, targetBountyRotations, juryDepositCeiling, juryFeeOptions, type quoteJuryFees } from "../genlayer/bradburyNetwork.js";
 import type { Judgment } from "./model.js";
 
 export const juryCall = parseAbi([
@@ -37,29 +37,33 @@ export function reservedDeployment(raw: Hash) {
   const tx = parseTransaction(raw);
   if (tx.type !== "legacy" || tx.chainId !== bradburyDeployment.chainId ||
       tx.to?.toLowerCase() !== bradburyDeployment.consensus || !tx.data ||
-      tx.nonce === undefined || !tx.gasPrice || !tx.gas || !tx.value || tx.value > depositCeiling)
+      tx.nonce === undefined || !tx.gasPrice || !tx.gas || !tx.value)
     throw new Error("Unexpected reserved Bradbury deployment");
   const {args:[params]} = decodeFunctionData({abi:juryCall,data:tx.data});
-  return {tx,params,nonce:tx.nonce,gasPrice:tx.gasPrice};
+  const rotations = params.maxRotations;
+  if (rotations > targetBountyRotations || params.feesDistribution.rotations.length !== 1 ||
+      params.feesDistribution.rotations[0] !== rotations || tx.value > juryDepositCeiling(rotations))
+    throw new Error("Unexpected reserved Bradbury rotation budget");
+  return {tx,params,rotations,nonce:tx.nonce,gasPrice:tx.gasPrice} as const;
 }
 
 // Preserve the signed jury program, evidence, budget and nonce. Only current fee prices and
 // an expired submission timestamp may change. One nonce can mine at most one candidate.
 export async function refreshDeployment(raw: Hash, payer: Address, fees: Awaited<ReturnType<typeof quoteJuryFees>>,
     price: bigint, now: bigint, deadline: bigint) {
-  const {params, nonce, gasPrice} = reservedDeployment(raw);
+  const {params, rotations, nonce, gasPrice} = reservedDeployment(raw);
   const old = params.feesDistribution;
   if ((await recoverTransactionAddress({serializedTransaction:raw as TransactionSerializedLegacy})).toLowerCase() !== payer.toLowerCase() ||
       params.sender.toLowerCase() !== payer.toLowerCase() || params.recipient !== zeroAddress || params.userValue !== 0n ||
-      params.saltNonce !== 0n || params.maxRotations !== 0n || params.messageAllocations.length ||
+      params.saltNonce !== 0n || params.messageAllocations.length ||
       params.numOfInitialValidators !== BigInt(testnetBradbury.defaultNumberOfInitialValidators) ||
       old.leaderTimeunitsAllocation !== juryFeeOptions.leaderTimeunitsAllocation ||
       old.validatorTimeunitsAllocation !== juryFeeOptions.validatorTimeunitsAllocation ||
       old.appealRounds !== juryFeeOptions.appealRounds || old.executionConsumed !== 0n ||
       old.executionBudgetPerRound !== juryFeeOptions.executionBudgetPerRound || old.totalMessageFees !== 0n ||
-      old.rotations.length !== 1 || old.rotations[0] !== 0n || params.txCalldata === "0x")
+      fees.distribution.rotations.length !== 1 || fees.distribution.rotations[0] !== rotations || params.txCalldata === "0x")
     throw new Error("Fee refresh is restricted to the original evaluator deployment");
-  if (now >= deadline || fees.feeValue <= 0n || fees.feeValue > depositCeiling)
+  if (now >= deadline || fees.feeValue <= 0n || fees.feeValue > juryDepositCeiling(rotations))
     throw new Error("Bradbury evaluation deadline or deposit limit reached");
   const bumped = (gasPrice * 9n + 7n) / 8n;
   const offered = (price * 105n + 99n) / 100n;

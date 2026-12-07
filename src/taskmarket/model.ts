@@ -177,6 +177,8 @@ export type RequesterResolution = {
   workerStakeReturnUnits?: string;
 };
 export type Job = {
+  juryPolicy?: "proposal-review/v1";
+  fundedBountyRotations?: number;
   id: Hash;
   scenario?: string;
   agreement: Agreement;
