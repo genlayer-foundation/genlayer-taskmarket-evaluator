@@ -48,7 +48,7 @@ export function milestoneLabel(m) {
 export function juryStage(phase, milestones, submissionClosedAt) {
   if (phase === "tracked" && Number.isSafeInteger(submissionClosedAt) && submissionClosedAt > 0 &&
       milestones.every(m => !m.tx)) return "awaiting_buyer";
-  if (phase === "window_closed") return "window_closed";
+  if (phase === "window_closed" || (phase === "review" && milestones.some(m => m.status === "Evaluator deadline passed"))) return "window_closed";
   if (phase === "tracked" && milestones.some(m => m.status === "Awaiting close of entries")) return "entries_open";
   if (milestones.some(m => m.status?.startsWith("Appeal "))) return "appeal";
   if (milestones.some(m => m.status === "Accepted" && m.decision)) return "provisional";

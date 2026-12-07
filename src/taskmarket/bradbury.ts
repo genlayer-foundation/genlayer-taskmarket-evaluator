@@ -11,13 +11,13 @@ import {
   keccak256,
   parseEventLogs,
   parseAbi,
-  TransactionReceiptNotFoundError,
   TransactionNotFoundError,
   formatEther,
   type Address,
   type Hash,
 } from "viem";
 import { address, commitment, entryEvidence, Review, rulingSchema, type Job, type Judgment } from "./model.js";
+import { journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
 import { webSources } from "./webSources.js";
 import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
 import { bradburyDeployment, bradburyEndpoint, createBradburyClient, depositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
@@ -68,25 +68,25 @@ export function deploymentInputs(args: string[]) {
   return Buffer.byteLength(packed) < Buffer.byteLength(submission) ? [brief,packed,rubric,metadata] : args;
 }
 const evm = createPublicClient({ transport: http(bradburyEndpoint) });
-// The official node forwards supported Orbit operations. Public observation can also use the L2 RPC.
+// The GenVM node supports simulation and reads. Only Orbit accepts signed broadcasts.
+const broadcaster = createPublicClient({transport:http(orbitEndpoint)});
 const juryReader = createPublicClient({transport:fallback([
   http(bradburyEndpoint,{retryCount:0,timeout:4000}),http(orbitEndpoint,{retryCount:0,timeout:4000}),
 ],{retryCount:0})});
 const observer = createBradburyClient(undefined, bradburyEndpoint);
 export async function envelopeFinalized(j: Judgment, io = evm) {
   if (!j.signed || !j.evmTx || keccak256(j.signed) !== j.evmTx) return false;
-  const receipt = await io.getTransactionReceipt({hash:j.evmTx});
+  const receipt = await minedEnvelope(j,io);
   const tip = await io.getBlock({blockTag:"finalized"});
-  if (receipt.transactionHash !== j.evmTx || receipt.blockNumber > tip.number) return false;
+  if (!receipt || receipt.blockNumber > tip.number) return false;
   const block = await io.getBlock({blockNumber:receipt.blockNumber});
-  return block.hash === receipt.blockHash;
+  if (block.hash !== receipt.blockHash) return false;
+  j.evmTx = receipt.transactionHash;
+  return true;
 }
 export async function publicRulingId(j: Judgment) {
   if (j.tx || !j.evmTx || j.bradburyPhase !== 3) return j.tx;
-  const receipt = await evm.getTransactionReceipt({ hash: j.evmTx }).catch((error) => {
-    if (error instanceof TransactionReceiptNotFoundError) return null;
-    throw error;
-  });
+  const receipt = await minedEnvelope(j,evm);
   if (!receipt || receipt.status !== "success") return;
   const logs = receipt.logs.filter((l) => l.address.toLowerCase() === observer.chain.consensusMainContract!.address.toLowerCase());
   const ids = new Set(parseEventLogs({ abi: deploymentEvents, logs }).map((e) => e.args.txId));
@@ -195,25 +195,23 @@ export async function bradbury(privateKey: Hash) {
   const account = privateKeyToAccount(privateKey);
   const client = await connect();
   const consensus = address.parse(client.chain.consensusMainContract?.address);
-  return async (job: Job, j: Judgment, save: () => void) => {
+  const chain = await broadcaster.getChainId();
+  if (chain !== bradburyDeployment.chainId || (await broadcaster.getBlock({blockNumber:0n})).hash !== bradburyDeployment.genesis)
+    throw new Error("Unexpected Bradbury broadcast network");
+  return async (job: Job, j: Judgment, save: () => void, deadlineMs?: number) => {
     bindRulingDeployment(j);
     const args = inputs(job, j);
     if (!j.signed && !j.tx) {
-      // The SDK signs before broadcasting. Commit the exact envelope inside the signer so
-      // a crash before its promise returns can only replay the original nonce and payload.
+      if (!deadlineMs || Date.now() >= deadlineMs) throw new Error("Bradbury deployment requires an open evaluation window");
+      // Stop the SDK after signing. The durable journal is the source for every broadcast.
+      const journaled = new Error("Deployment journaled");
       const signer: typeof account = {
         ...account,
         async signTransaction(transaction, options) {
-          // The SDK substitutes 200,000 gas when simulation fails. This evaluator's deployment
-          // requires substantially more. Retry the estimate before creating a durable envelope.
           if (!transaction.gas || transaction.gas <= 200_000n) throw new Error("Waiting for a verified Bradbury deployment gas estimate");
-          const raw = await account.signTransaction(transaction, options);
-          if (j.signed && j.signed !== raw)
-            throw new Review("SDK attempted to replace a journaled deployment");
-          j.signed = raw;
-          j.evmTx = keccak256(raw);
-          save();
-          return raw;
+          if (Date.now() >= deadlineMs) throw new Error("Evaluation deadline passed before signing");
+          journalEnvelope(j,await account.signTransaction(transaction,options),save);
+          throw journaled;
         },
       };
       const fees = await quoteJuryFees(account.address);
@@ -221,26 +219,41 @@ export async function bradbury(privateKey: Hash) {
         throw new Review("Quoted deposit exceeds the pilot ceiling of 3 test GEN per milestone");
       if ((await evm.getBalance({ address: account.address })) <= fees.feeValue)
         throw new Error("Waiting for Bradbury test GEN to cover the deposit and network fee");
-      j.tx = await client.deployContract({
-        account: signer,
-        code: new Uint8Array(code),
-        args: deploymentInputs(args),
-        fees,
-        consensusMaxRotations: 0,
-      });
-      delete j.signed;
-      save();
-    } else if (!j.tx && j.signed && j.evmTx) {
-      const receipt = await evm.getTransactionReceipt({ hash: j.evmTx }).catch((err) => {
-        if (err instanceof TransactionReceiptNotFoundError) return null;
-        throw err;
-      });
+      try {
+        await client.deployContract({ account: signer, code:new Uint8Array(code), args:deploymentInputs(args),
+          fees, consensusMaxRotations:0 });
+      } catch (error) {
+        if (error !== journaled) throw error;
+      }
+    }
+    if (!j.tx && j.signed && j.evmTx) {
+      if (keccak256(j.signed) !== j.evmTx) throw new Review("Bradbury envelope hash mismatch");
+      const receipt = await minedEnvelope(j,evm);
       if (!receipt) {
-        const pending = await evm.getTransaction({ hash: j.evmTx }).catch((err) => {
-          if (err instanceof TransactionNotFoundError) return null;
-          throw err;
+        const {nonce,params,gasPrice} = reservedDeployment(j.signed);
+        const pending = await broadcaster.getTransaction({ hash:j.evmTx }).catch(error => {
+          if (!(error instanceof TransactionNotFoundError)) throw error;
         });
-        if (!pending) await evm.sendRawTransaction({ serializedTransaction: j.signed });
+        if (pending || !deadlineMs || Date.now() >= deadlineMs) return;
+        const [price,block] = await Promise.all([evm.getGasPrice(),evm.getBlock()]);
+        if (block.timestamp >= params.validUntil || (block.baseFeePerGas ?? price) > gasPrice ||
+            price > params.feesDistribution.receiptFeeMaxGasPrice) {
+          const interval = Math.min(300_000,60_000 * (1 + (j.previousEvmTxs?.length ?? 0)));
+          if (j.signedAt && Date.now() - j.signedAt < interval) return;
+          const counts = await Promise.all([evm,broadcaster].flatMap(reader =>
+            (["latest","pending"] as const).map(blockTag => reader.getTransactionCount({address:account.address,blockTag}))));
+          if (counts.some(count => count !== nonce)) throw new Error("Waiting for the original Bradbury nonce to reconcile");
+          const fees = await quoteJuryFees(account.address);
+          const request = await refreshDeployment(j.signed,account.address,fees,price,block.timestamp,BigInt(Math.floor(deadlineMs/1000)));
+          const estimate = await evm.estimateGas({...request,account:account.address});
+          const gas = estimate * 2n;
+          if (estimate <= 200_000n || await evm.getBalance({address:account.address}) < gas * request.gasPrice + request.value)
+            throw new Error("Waiting for a funded, simulated Bradbury fee replacement");
+          if (Date.now() >= deadlineMs) return;
+          journalEnvelope(j,await account.signTransaction({...request,gas}),save);
+        }
+        const sent = await broadcaster.sendRawTransaction({serializedTransaction:j.signed});
+        if (sent !== j.evmTx) throw new Review("Unexpected Bradbury broadcast hash");
         return;
       }
       if (receipt.status === "reverted") throw new Review("Bradbury deployment reverted");
@@ -251,17 +264,24 @@ export async function bradbury(privateKey: Hash) {
       const ids = new Set(events.map((l) => l.args.txId));
       if (ids.size !== 1) throw new Review("Cannot identify one deployment in the Bradbury receipt");
       j.tx = events[0].args.txId;
+      j.evmTx = receipt.transactionHash;
       delete j.signed;
       save();
     }
     if (!j.tx) return;
     const tx = await client.getTransaction({ hash: j.tx as GenHash });
-    if (tx.lifecycle.state === "canceled") throw new Review("Bradbury consensus ended " + tx.statusName);
-    if (tx.lifecycle.state !== "finalized") return;
-    if (tx.lifecycle.outcome !== "accepted")
-      throw new Review("Finalized consensus did not accept the ruling");
-    if (tx.txExecutionResultName !== "FINISHED_WITH_RETURN")
-      throw new Review("Finalized deployment did not execute successfully");
+    if (tx.lifecycle.state !== "finalized" && tx.lifecycle.state !== "canceled") return;
+    const failure = tx.lifecycle.state === "canceled" ? "Bradbury consensus ended " + tx.statusName
+      : tx.lifecycle.outcome !== "accepted" ? "Finalized consensus did not accept the ruling"
+      : tx.txExecutionResultName !== "FINISHED_WITH_RETURN" ? "Finalized deployment did not execute successfully" : undefined;
+    if (failure) {
+      if (!j.entryTx) throw new Review(failure);
+      // A terminal jury cannot score this entry. Finish observing the other entries before
+      // reporting the incomplete ranking. An unscored entry cannot be treated as a loss.
+      j.finalJuryIssue = failure;
+      save();
+      return;
+    }
     const contract = address.parse(
       tx.txDataDecoded && "contractAddress" in tx.txDataDecoded
         ? tx.txDataDecoded.contractAddress

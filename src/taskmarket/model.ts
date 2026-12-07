@@ -121,6 +121,7 @@ export const bountyEntryIssues = {
 export type BountyEntryIssue = typeof bountyEntryIssues[keyof typeof bountyEntryIssues];
 export type Judgment = {
   entryIssue?: BountyEntryIssue;
+  finalJuryIssue?: string;
   milestone: string;
   entryTx?: Hash;
   bradburyPhase?: 3;
@@ -130,6 +131,8 @@ export type Judgment = {
   submittedAtUTC?: string;
   signed?: Hash;
   evmTx?: Hash;
+  previousEvmTxs?: Hash[];
+  signedAt?: number;
   tx?: Hash;
   contract?: Address;
   result?: Ruling;
@@ -224,6 +227,7 @@ export function decide(job: Job): Decision {
   for (const [i,e] of entries.entries()) {
     const j = job.judgments[i];
     if (j.entryTx !== e.submitTx) throw new Review("Bounty ruling belongs to a different entry");
+    if (j.finalJuryIssue) throw new Review("A bounty jury ended without a verified score. The court cannot rank every eligible entry.");
     if (j.entryIssue) {
       if (!Object.values(bountyEntryIssues).includes(j.entryIssue) || e.files.length || j.tx || j.result || j.signed || j.evmTx || j.contract)
         throw new Review("Inconsistent bounty entry exclusion");

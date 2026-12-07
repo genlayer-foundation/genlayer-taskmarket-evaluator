@@ -14,7 +14,7 @@ export type Ports = {
   collectBounty?: typeof evidence.collectBounty;
   rejectedWorker?: typeof tempo.rejectedWorker;
   submissionBlock: typeof tempo.submissionBlock;
-  judge: (job: Job, j: Judgment, save: () => void) => Promise<void>;
+  judge: (job: Job, j: Judgment, save: () => void, deadlineMs?: number) => Promise<void>;
   casePublished?: (job: Job) => boolean;
   envelopeFinalized?: (judgment: Judgment) => Promise<boolean>;
   relay: typeof tempo.relay;
@@ -235,7 +235,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       }
       if (s.now > contest.deadline) {
         const signed = job.judgments.find(j => j.signed && !j.tx);
-        if (signed) { await p.judge(job,signed,save); save(); return; }
+        if (signed) { await p.judge(job,signed,save,contest.deadline); save(); return; }
         job.phase = "window_closed";
         save();
         return;
@@ -309,7 +309,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       if (claimSubmittedAt + s.config.evaluationWindow * 1000 < s.now)
         throw new Review("Evaluation deadline passed");
     }
-    const unfinished = job.judgments.filter(r => !r.entryIssue && !r.result);
+    const unfinished = job.judgments.filter(r => !r.entryIssue && !r.finalJuryIssue && !r.result);
     const j = unfinished.find(pendingEnvelope) ??
       (allowFreshRuling && job.bountyEntries ? unfinished.find(r => !r.tx) : undefined) ??
       unfinished.find(r => allowFreshRuling || r.tx || r.evmTx);
@@ -327,7 +327,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
         j.submittedAtUTC = new Date(submittedAt).toISOString();
         j.taskExpiresAtUTC = new Date(Number(s.task.expiryTime) * 1000).toISOString();
       }
-      await p.judge(job, j, save);
+      await p.judge(job, j, save, s.contest?.deadline ?? claimSubmittedAt! + s.config.evaluationWindow * 1000);
       save();
       return;
     }

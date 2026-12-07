@@ -136,7 +136,8 @@ export class CaseNotices {
   private async milestone(job: Job, j: Judgment, previous?: CaseMilestone): Promise<CaseMilestone> {
     if (j.entryIssue) return {milestone:j.milestone, status:"Ineligible entry", entryIssue:j.entryIssue};
     const tx = j.tx ?? previous?.tx ?? await this.io.id(j);
-    if (!tx) return { milestone: j.milestone, status: "Awaiting jury" };
+    if (!tx) return { milestone:j.milestone, status:job.phase === "window_closed" || job.message === "Evaluation deadline passed"
+      ? "Evaluator deadline passed" : "Awaiting jury" };
     if (j.bradburyPhase !== 3) {
       const archived = { milestone: j.milestone, tx, evmTx: j.evmTx, bradburyPhase: 2 as const };
       if (!j.result) return { ...archived, status: "Phase 2 ruling pending verification" };
@@ -204,7 +205,7 @@ export class CaseNotices {
       return { ...record, ...(domains && {webDomains:domains}), ...(j.entryTx && {entryTx:j.entryTx, score:j.result?.score}) };
     })) : job.agreement.milestones.map(m => ({
       milestone: m.id, webDomains: m.webDomains,
-      status: submissionClosedAt ? "No submission received" : job.phase === "window_closed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
+      status: submissionClosedAt ? "No submission received" : job.phase === "window_closed" || job.message === "Evaluation deadline passed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
     }));
     const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, submissionClosedAt, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,

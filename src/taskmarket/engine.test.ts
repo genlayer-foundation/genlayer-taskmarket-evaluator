@@ -152,6 +152,28 @@ describe("Taskmarket worker", () => {
     expect(h.get().phase).toBe("settled");
     expect(h.counts()).toEqual({deployments:2,writes:1,finalizations:1});
   });
+  it("finishes other bounty juries after a terminal disagreement and releases no prize on an incomplete ranking", async () => {
+    const h = harness(), job = h.get();
+    job.agreement.mode = "bounty"; db.save(job);
+    Object.assign(h.s.task,{mode:bountyMode,status:0,expiryTime:1n,worker:zeroAddress,deliverable:zeroHash});
+    h.s.now = 2000; h.s.contest = {count:2n,deadline:200000,block:50n};
+    const one = await h.p.collect(job,{requester:h.s.task.requester,worker:fixtureAddress("5"),
+      evaluator:h.p.wallet,deliverable:digest("one")},async () => 1n);
+    const two = {...one,worker:fixtureAddress("6"),submitTx:digest("two")};
+    h.p.collectBounty = vi.fn().mockResolvedValue([one,two]);
+    const judge = h.p.judge;
+    h.p.judge = async (job,j,save) => {
+      if (j.tx && j.entryTx === one.submitTx) { j.finalJuryIssue = "Finalized consensus did not accept the ruling"; save(); }
+      else await judge(job,j,save);
+    };
+    for (let i=0;i<8;i++) await h.tick();
+    const held = h.get();
+    expect(held.judgments[1].result?.success).toBe(true);
+    expect(held.phase).toBe("review");
+    expect(held.message).toMatch(/cannot rank every eligible entry/);
+    expect(held.decision).toBeUndefined();
+    expect(h.counts()).toEqual({deployments:2,writes:0,finalizations:0});
+  });
   it("rechecks an existing unsupported claim attachment once and preserves existing rulings", async () => {
     const h = harness();
     const job = h.get();
