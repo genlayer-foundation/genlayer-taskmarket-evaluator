@@ -186,7 +186,7 @@ export class CaseNotices {
       if (!previous && !pending && !archive && !settlement && !job.nativeDispute) return;
       const recipients = participants(job);
       const complete = previous?.milestones.every(m => {
-        if (!m.tx) return true;
+        if (!m.tx) return job.message !== "Evaluation deadline passed" || m.status === "Evaluator deadline passed";
         if (!m.bradburyPhase) return false;
         if (m.bradburyPhase === 3 && m.status === "Finalized" && (!m.rounds?.length || m.juryStale || m.refreshPending)) return false;
         if (archive) return m.status === "Finalized";

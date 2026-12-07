@@ -36,6 +36,24 @@ describe("participant appeal notices", () => {
       expect(io.send).toHaveBeenCalledTimes(72);
     } finally {db.close(); rmSync(root,{recursive:true,force:true});}
   });
+  it("updates a cached held claim once when its verified evaluation window closed", async () => {
+    const dir = mkdtempSync(join(tmpdir(),"court-closed-claim-")), db = new Journal(join(dir,"state"));
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.phase = "review"; job.message = "Evaluation deadline passed";
+      delete job.settlement; delete job.decision;
+      job.judgments = job.judgments.map(j => ({milestone:j.milestone}));
+      const old = {phase:"review",milestones:job.judgments.map(j => ({...j,status:"No submission evaluated"}))};
+      const io = {base:"https://court.example",now:Date.now,publish:vi.fn(async (_record:LiveCase) => {}),
+        send:vi.fn(),id:vi.fn(),reasons:vi.fn(),observe:vi.fn()};
+      const notices = new CaseNotices(db,io);
+      db.db.prepare("INSERT INTO live_cases VALUES(?,?)").run(job.id,JSON.stringify(old));
+      await notices.update(job); await notices.update(job); await notices.drain();
+      expect(io.publish).toHaveBeenCalledTimes(1);
+      expect(io.publish.mock.calls[0][0].milestones[0].status).toBe("Evaluator deadline passed");
+      expect(io.observe).not.toHaveBeenCalled();
+    } finally {db.close();rmSync(dir,{recursive:true,force:true});}
+  });
   it("polls active decisions on every tick while rotating outstanding archive backfills", async () => {
     const root=mkdtempSync(join(tmpdir(),"court-scheduler-")), db=new Journal(join(root,"state"));
     try {
