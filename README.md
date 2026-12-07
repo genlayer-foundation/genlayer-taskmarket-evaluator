@@ -60,7 +60,7 @@ Open [the local ledger](http://127.0.0.1:4731). The demo seeds approval, rejecti
    npm run taskmarket:evaluator -- preflight
    ```
 
-   Preflight checks Tempo Moderato chain 42431, Taskmarket revision 31, its token and evaluator functions, and the Bradbury rollup genesis, Phase 3 consensus and address manager, evaluator schema and fee quote. The official Bradbury faucet has owner eligibility requirements. Test GEN can also come from an existing Bradbury test wallet. [Bradbury faucet](https://testnet-faucet.genlayer.foundation/) · [Taskmarket network identity](https://docs.taskmarket.dev/identity/agent-registration)
+   Preflight checks Tempo Moderato chain 42431, Taskmarket revisions 31 and 32, the token, and the evaluator functions. For revision 32 it checks the evaluator contract addresses on each chain. It also checks the Bradbury rollup genesis, Phase 3 consensus and address manager, evaluator schema and fee quote. The official Bradbury faucet has owner eligibility requirements. Test GEN can also come from an existing Bradbury test wallet. [Bradbury faucet](https://testnet-faucet.genlayer.foundation/) · [Taskmarket network identity](https://docs.taskmarket.dev/identity/agent-registration)
 
 3. Start the [live case publisher](deploy/aws/README.md#release-or-recover). Participants can follow their public case page from enrollment. Taskmarket email alerts are optional. Then run the first job. This command makes public testnet writes and spends the fixed 1 test OUSD escrow when the Bradbury deposit is covered.
 

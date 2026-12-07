@@ -93,6 +93,25 @@ export async function readNetworkInfo(fetcher: typeof fetch = fetch) {
       .result.data.chains.find((c) => c.chainId === chainId);
   });
 }
+// Rev032 adds a separate campaign settlement path. Claims and bounties still use
+// EvaluatorFacet at these two deployments. Unknown revisions require review.
+const evaluatorFacet32: Record<number, string> = {
+  4217: "0xa9b325c4baa21ea9e3f07ba8f8cb794a99485e59",
+  42431: "0x23d91993e55c66e566b47852adbda8088c1aaeea",
+};
+
+function verifyRevision(revision: bigint) {
+  if (revision !== 31n && revision !== 32n)
+    throw new Error("Unsupported Taskmarket contract revision " + revision);
+}
+
+export function verifyEvaluatorFacets(network: number, revision: bigint, facets: readonly Address[]) {
+  verifyRevision(revision);
+  if (!evaluatorFacet32[network] || facets.length !== 2 || facets.includes(zeroAddress) ||
+      (revision === 32n && facets.some(f => f.toLowerCase() !== evaluatorFacet32[network])))
+    throw new Error("Unexpected Taskmarket evaluator contracts on chain " + network);
+}
+
 export async function preflight() {
   const [config, network, revision, ...facets] = await Promise.all([
     readNetworkInfo(),
@@ -105,8 +124,8 @@ export async function preflight() {
       client.readContract({ ...at, functionName: "facetAddress", args: [toFunctionSelector(sig)] }),
     ),
   ]);
-  if (network !== chainId || Number(revision) !== 31 || facets.includes(zeroAddress))
-    throw new Error("Incompatible Tempo deployment");
+  if (network !== chainId) throw new Error("Unexpected Tempo chain " + network);
+  verifyEvaluatorFacets(network, revision, facets);
   if (config === null) throw new DiscoveryUnavailable();
   if (
     config?.contractAddress !== diamond.toLowerCase() ||
@@ -141,12 +160,14 @@ export function minimumAppealSeconds() {
 export async function state(id: Hash, blockTag: "latest" | "finalized" = "latest") {
   const block = await client.getBlock({blockTag});
   const ctx = { ...at, args: [id], blockNumber: block.number } as const;
-  const [task, config, verdict, hooks] = await Promise.all([
+  const [task, config, verdict, hooks, revision] = await Promise.all([
     client.readContract({ ...ctx, functionName: "getTask" }),
     client.readContract({ ...ctx, functionName: "getTaskEvaluatorConfig" }),
     client.readContract({ ...ctx, functionName: "getTaskVerdict" }),
     client.readContract({ ...ctx, functionName: "getTaskHooksV2" }),
+    client.readContract({ ...at, blockNumber:block.number, functionName:"diamondVersion" }),
   ]);
+  verifyRevision(revision);
   let contest: {count: bigint; deadline: number; block: bigint} | undefined;
   if (task.mode === bountyMode) {
     const [clock,count] = await Promise.all([
