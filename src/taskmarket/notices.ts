@@ -66,6 +66,8 @@ export class CaseNotices {
   private nextBackfill = 0;
   private backfill?: Promise<void>;
   private sending = new Map<string, Promise<void>>();
+  // Every delivery may spawn a Taskmarket CLI. Keep only one running across all jobs.
+  private queued = new Map<string, { expires?: number; deliver: () => Promise<void> }>();
   private retryAfter = new Map<string, number>();
   private reasons = new Map<string, NonNullable<LiveRuling["result"]>>();
   constructor(private journal: Journal, private io: IO) {
@@ -95,20 +97,40 @@ export class CaseNotices {
   casePublished(job: Job) {
     return !!this.journal.db.prepare("SELECT 1 FROM live_cases WHERE task=? AND json_extract(body,'$.phase')='evaluating'").get(job.id);
   }
-  private mail(job: Job, event: string, subject: string, body: string, expires?: number) {
-    for (const wallet of participants(job)) {
-      const key = digest([settlementNetwork,job.id,event,wallet].join("/"));
-      if (this.handled(job.id,event,wallet) || this.sending.has(key) || (this.retryAfter.get(key) ?? 0) > this.io.now()) continue;
-      if (expires && expires * 1000 <= this.io.now()) continue;
-      const pending = this.io.send(wallet, subject, body, key).then(outcome => {
-        const table = outcome === "no-inbox" ? "notice_skips" : "notice_deliveries";
-        this.journal.db.prepare(`INSERT OR IGNORE INTO ${table} VALUES(?,?,?)`).run(job.id,event,wallet);
-        this.retryAfter.delete(key);
-      }).catch(() => {
-        this.retryAfter.set(key, this.io.now() + 5000);
-        console.error("Participant notice pending", job.id, event, wallet);
-      }).finally(() => this.sending.delete(key));
+  private sendNext() {
+    if (this.sending.size) return;
+    while (this.queued.size) {
+      const entries = [...this.queued.entries()];
+      const [key, next] = entries.reduce((a,b) => (b[1].expires ?? Infinity) < (a[1].expires ?? Infinity) ? b : a);
+      this.queued.delete(key);
+      if (next.expires && next.expires * 1000 <= this.io.now()) continue;
+      const pending = next.deliver().finally(() => {
+        this.sending.delete(key);
+        this.sendNext();
+      });
       this.sending.set(key, pending);
+      return;
+    }
+  }
+  private mail(job: Job, event: string, subject: string, body: string, expires?: number) {
+    const task = job.id;
+    for (const wallet of participants(job)) {
+      const key = digest([settlementNetwork,task,event,wallet].join("/"));
+      if (this.handled(task,event,wallet) || this.sending.has(key) || this.queued.has(key) || (this.retryAfter.get(key) ?? 0) > this.io.now()) continue;
+      if (expires && expires * 1000 <= this.io.now()) continue;
+      // Leave space for appeal notices. Subsequent ticks revisit work outside this bounded queue.
+      if (this.queued.size >= (expires ? 256 : 128)) break;
+      const deliver = async () => { try {
+        const outcome = await this.io.send(wallet, subject, body, key);
+        const table = outcome === "no-inbox" ? "notice_skips" : "notice_deliveries";
+        this.journal.db.prepare(`INSERT OR IGNORE INTO ${table} VALUES(?,?,?)`).run(task,event,wallet);
+        this.retryAfter.delete(key);
+      } catch {
+        this.retryAfter.set(key, this.io.now() + 5000);
+        console.error("Participant notice pending", task, event, wallet);
+      } };
+      this.queued.set(key, {expires, deliver});
+      this.sendNext();
     }
   }
   private async milestone(job: Job, j: Judgment, previous?: CaseMilestone): Promise<CaseMilestone> {
@@ -245,6 +267,6 @@ export class CaseNotices {
   }
   async drain() {
     await Promise.all(this.working.values());
-    await Promise.all(this.sending.values());
+    while (this.sending.size) await Promise.all(this.sending.values());
   }
 }

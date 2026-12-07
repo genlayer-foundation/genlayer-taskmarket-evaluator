@@ -8,6 +8,34 @@ import type { Job } from "./model.js";
 import type { LiveRuling } from "./bradbury.js";
 
 describe("participant appeal notices", () => {
+  it("publishes a 71-entry bounty while delivering its invitations one at a time", async () => {
+    const root = mkdtempSync(join(tmpdir(),"court-large-bounty-")), db = new Journal(join(root,"state"));
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.phase = "evaluating";
+      job.agreement.mode = "bounty";
+      job.bountyEntries = Array.from({length:71}, (_,i) => ({...job.evidence!,
+        worker: ("0x"+(i+1).toString(16).padStart(40,"0")) as `0x${string}`}));
+      job.judgments = job.bountyEntries.map((_,i) => ({milestone:"Entry "+i}));
+      let active = 0, peak = 0;
+      const deliveries = new Set<string>();
+      const io = {base:"https://court.example", now:Date.now, publish:vi.fn(async () => {}),
+        id:vi.fn(), reasons:vi.fn(), observe:vi.fn(), send:vi.fn(async (wallet:string) => {
+          peak = Math.max(peak, ++active);
+          await new Promise(resolve => setImmediate(resolve));
+          deliveries.add(wallet);
+          active--;
+        })};
+      const service = new CaseNotices(db,io);
+      await service.update(job);
+      expect(service.casePublished(job)).toBe(true);
+      await service.update(job);
+      await service.drain();
+      expect(peak).toBe(1);
+      expect(deliveries.size).toBe(72);
+      expect(io.send).toHaveBeenCalledTimes(72);
+    } finally {db.close(); rmSync(root,{recursive:true,force:true});}
+  });
   it("polls active decisions on every tick while rotating outstanding archive backfills", async () => {
     const root=mkdtempSync(join(tmpdir(),"court-scheduler-")), db=new Journal(join(root,"state"));
     try {

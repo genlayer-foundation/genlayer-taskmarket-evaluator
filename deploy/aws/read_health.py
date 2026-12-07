@@ -33,6 +33,8 @@ def main():
             out.write("### Internet Court evaluator\n\n```json\n"+report+"\n```\n")
     if not view["fresh"]:
         raise RuntimeError("The host monitoring sample is stale")
+    if not view["healthy"] or view["needsAttention"] or any(state != "OK" for state in view["alarms"].values()):
+        raise RuntimeError("The evaluator needs attention. See network status and alarms above.")
 
 
 if __name__ == "__main__":
