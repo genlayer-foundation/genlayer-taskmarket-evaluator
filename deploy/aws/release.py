@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -46,6 +47,32 @@ def save(path, data):
 
 def active_image(suffix):
     return pinned(command("docker", "inspect", "-f", "{{.Config.Image}}", "taskmarket-worker" + suffix))
+
+
+def free_image_space(protected):
+    minimum = 4 * 1024**3
+    if shutil.disk_usage("/var/lib/docker").free >= minimum:
+        return
+    # Docker lists newest first. Protect those, every container and the release/rollback targets.
+    images = command("docker", "image", "ls", REGISTRY, "--digests", "--no-trunc",
+                     "--format", "{{.Repository}}@{{.Digest}}").splitlines()
+    images = list(dict.fromkeys(i for i in images if re.fullmatch(re.escape(REGISTRY) + r"@sha256:[0-9a-f]{64}", i)))
+    keep = set(protected).union(images[:3])
+    containers = command("docker", "ps", "-aq").splitlines()
+    if containers:
+        keep.update(command("docker", "inspect", "--format", "{{.Config.Image}}", *containers).splitlines())
+    for image in reversed(images):
+        if image in keep:
+            continue
+        digest = image.split("@")[1]
+        stored = command("aws", "ecr", "batch-get-image", "--region", "us-east-1", "--repository-name", SERVICE,
+                         "--image-ids", "imageDigest=" + digest, "--query", "images[0].imageId.imageDigest", "--output", "text")
+        if stored != digest:
+            continue
+        command("docker", "image", "rm", image)
+        if shutil.disk_usage("/var/lib/docker").free >= minimum:
+            return
+    raise RuntimeError("Insufficient Docker space for the evaluator release after checking recoverable images")
 
 
 def worker_state(suffix):
@@ -116,6 +143,7 @@ def release(sha):
                      "--image-ids", "imageTag=git-"+sha, "--query", "images[0].imageId.imageDigest", "--output", "text")
     image = pinned(REGISTRY + "@" + digest)
     old = {network:active_image(suffix) for network,suffix,_ in NETWORKS}
+    free_image_space({image, *old.values()})
     save(pending, old)
     try:
         for target in NETWORKS:
