@@ -33,12 +33,13 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
-  it("rechecks a held, unscored claim against its live deadline before reopening it", async () => {
+  it.each(["Finalized consensus did not accept the ruling","Finalized deployment did not execute successfully"])(
+    "rechecks the live deadline on a claim held for %s", async reason => {
     const h=harness();
     await h.tick();
     const held=h.get();
     held.phase="review";
-    held.message="Finalized consensus did not accept the ruling";
+    held.message=reason;
     Object.assign(held.judgments[0],{tx:digest("old jury"),evmTx:digest("old deployment"),bradburyPhase:3});
     db.save(held);
     await h.tick();

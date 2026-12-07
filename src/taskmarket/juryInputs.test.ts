@@ -48,6 +48,10 @@ describe("jury recovery", () => {
     const future=Date.now()+60000;
     for(const outcome of ["undetermined","leader-timeout","validators-timeout"]) expect(canReplaceJury(j,outcome,future)).toBe(true);
     for(const outcome of ["accepted","unknown",undefined]) expect(canReplaceJury(j,outcome,future)).toBe(false);
+    expect(canReplaceJury(j,"accepted",future,"FINISHED_WITH_RETURN")).toBe(false);
+    expect(canReplaceJury(j,"accepted",future,"NOT_VOTED")).toBe(false);
+    expect(canReplaceJury(j,"accepted",future,"FINISHED_WITH_ERROR")).toBe(true);
+    expect(canReplaceJury({...j,contract:"0x1111111111111111111111111111111111111111"},"accepted",future,"FINISHED_WITH_ERROR")).toBe(false);
     expect(canReplaceJury(j,"undetermined",Date.now()-1)).toBe(false);
     expect(canReplaceJury({...j,replaces:{tx:zeroHash,evmTx:zeroHash,rotations:5}},"undetermined",future)).toBe(false);
   });

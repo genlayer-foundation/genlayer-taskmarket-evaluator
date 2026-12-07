@@ -28,6 +28,7 @@ export type Ports = {
   claimSubmission?: typeof evidence.currentClaimSubmission;
 };
 const unsupportedTerms = "Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms";
+const finalWithoutScore = new Set(["Finalized consensus did not accept the ruling", "Finalized deployment did not execute successfully"]);
 const nextPaymentCheck = new Map<string, number>();
 const nextBountyObservation = new Map<string, number>();
 
@@ -169,8 +170,8 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
   const unscored = (j:Judgment) => j.bradburyPhase===3 && !!j.tx && !!j.evmTx && !j.result && !j.contract && !j.replaces;
   const retryUnscored = job.phase==="review" && !!job.evidence && !job.scenario && !job.decision && !job.evaluateTx &&
     !job.finalizeTx && !job.settlement && !job.requesterResolution && !job.nativeDispute && !job.marketAppeal &&
-    (job.message==="Finalized consensus did not accept the ruling" || job.message==="A bounty jury ended without a verified score. The court cannot rank every eligible entry.") &&
-    job.judgments.some(j=>unscored(j) && (!job.bountyEntries || j.finalJuryIssue==="Finalized consensus did not accept the ruling"));
+    (finalWithoutScore.has(job.message ?? "") || job.message==="A bounty jury ended without a verified score. The court cannot rank every eligible entry.") &&
+    job.judgments.some(j=>unscored(j) && (!job.bountyEntries || finalWithoutScore.has(j.finalJuryIssue ?? "")));
   const held = job.phase === "review" && !retryBountyEligibility && !retryClaimMedia && !retryUnscored;
   const checkHeldVerdict=!!(held && job.decision && job.evidence && job.evaluateTx);
   if (held && !beforeEvaluation && !checkHeldVerdict) return;
@@ -340,7 +341,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       // Only a live, unissued assignment reaches here. The jury reader verifies the final onchain
       // outcome and appeal cutoff before it grants the single replacement for each unscored entry.
       for (const candidate of job.judgments) {
-        if (unscored(candidate) && candidate.finalJuryIssue==="Finalized consensus did not accept the ruling")
+        if (unscored(candidate) && finalWithoutScore.has(candidate.finalJuryIssue ?? ""))
           delete candidate.finalJuryIssue;
       }
       job.phase = "evaluating";

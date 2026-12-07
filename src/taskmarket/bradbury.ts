@@ -210,9 +210,13 @@ export function bindRulingDeployment(j: Judgment) {
 }
 // A replacement is possible only after a public terminal nondecision. Never re-open a
 // successful verdict, a live appeal, a second attempt, or an expired marketplace window.
-export function canReplaceJury(j: Judgment, outcome: string | undefined, deadlineMs: number | undefined) {
+export function canReplaceJury(j: Judgment, outcome: string | undefined, deadlineMs: number | undefined, execution?: string) {
+  // Consensus can also finalize agreement that the constructor failed. Only an explicit
+  // execution failure proves there was no deployed verdict. Missing RPC data proves nothing.
+  const noVerdict = ["undetermined","leader-timeout","validators-timeout"].includes(outcome ?? "") ||
+    (outcome === "accepted" && execution === "FINISHED_WITH_ERROR");
   return !j.replaces && !!j.tx && !!j.evmTx && !j.result && !j.contract && j.bradburyPhase === 3 &&
-    !!deadlineMs && Date.now() < deadlineMs && ["undetermined","leader-timeout","validators-timeout"].includes(outcome ?? "");
+    !!deadlineMs && Date.now() < deadlineMs && noVerdict;
 }
 async function originalDeployment(original: NonNullable<Judgment["replaces"]>, expected: string[], payer: Address) {
   const [receipt,transaction] = await Promise.all([evm.getTransactionReceipt({hash:original.evmTx}), evm.getTransaction({hash:original.evmTx})]);
@@ -333,10 +337,14 @@ export async function bradbury(privateKey: Hash) {
     if (!j.tx) return;
     const tx = await client.getTransaction({ hash: j.tx as GenHash });
     if (tx.lifecycle.state !== "finalized" && tx.lifecycle.state !== "canceled") return;
+    if (tx.lifecycle.state === "finalized" && tx.lifecycle.outcome === "accepted" &&
+        (!tx.txExecutionResultName || tx.txExecutionResultName === "NOT_VOTED"))
+      throw new Error("Waiting for Bradbury to return the finalized execution result");
     const failure = tx.lifecycle.state === "canceled" ? "Bradbury consensus ended " + tx.statusName
       : tx.lifecycle.outcome !== "accepted" ? "Finalized consensus did not accept the ruling"
-      : tx.txExecutionResultName !== "FINISHED_WITH_RETURN" ? "Finalized deployment did not execute successfully" : undefined;
-    if (tx.lifecycle.state === "finalized" && canReplaceJury(j,tx.lifecycle.outcome,deadlineMs)) {
+      : tx.txExecutionResultName === "FINISHED_WITH_ERROR" ? "Finalized deployment did not execute successfully"
+      : tx.txExecutionResultName !== "FINISHED_WITH_RETURN" ? "Unexpected finalized execution status" : undefined;
+    if (tx.lifecycle.state === "finalized" && canReplaceJury(j,tx.lifecycle.outcome,deadlineMs,tx.txExecutionResultName)) {
       const observed = await observeRuling(j.tx,true);
       if (observed.status !== "Finalized" || !observed.deadline || observed.deadline*1000>Date.now()) return;
       const rotations = await fundedJuryRotations();
