@@ -15,7 +15,10 @@ function render(data) {
   const outcome = caseOutcome(data);
   const stage = juryStage(data.phase, data.milestones, data.submissionClosedAt);
   const decisionLabel = data.milestones.length && data.milestones.every(m => m.entryIssue) ? "Bounty eligibility decision" : "Final jury decision";
-  statusLine.textContent = outcome ? decisionLabel + " · " + juryLabels[outcome] : juryLabels[stage];
+  const outsidePayment = data.phase === "settled" && !data.evaluatorVerdict &&
+    data.settlement?.transfers?.some(leg => leg.role === "worker") && !data.nativeDispute && !data.marketAppeal;
+  statusLine.textContent = outsidePayment ? "Worker paid on Taskmarket · " + (outcome ? juryLabels[outcome] : juryLabels.no_verdict) :
+    outcome ? decisionLabel + " · " + juryLabels[outcome] : juryLabels[stage];
   const content = JSON.stringify(data);
   current = data.milestones;
   if (content === last) return;
@@ -59,7 +62,9 @@ function render(data) {
     }
     list.append(card);
   }
-  if (data.phase === "settled" && outcome === "needs_review")
+  if (outsidePayment) {
+    list.append(el("p","Tempo confirms the worker payout. The receipt lists the reward and any returned stake."));
+  } else if (data.phase === "settled" && outcome === "needs_review")
     list.append(el("p", "The buyer rejected the delivery after the evaluator timeout. The settlement receipt shows the buyer’s refund and the worker’s rejection fee."));
   if (data.phase === "settled") list.append(link("View settlement receipt","/explorer?network=" + network + "&case=" + task));
   for (const d of list.querySelectorAll("details[data-jury-group]")) d.open = expanded.has(d.dataset.juryGroup);

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { testnetBradbury } from "genlayer-js/chains";
 import { TransactionHashVariant, type Hash as GenHash } from "genlayer-js/types";
@@ -19,7 +20,7 @@ import {
 import { address, commitment, entryEvidence, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { webSources } from "./webSources.js";
 import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
-import { bradburyDeployment, bradburyEndpoint, createBradburyClient, depositCeiling, juryFeeOptions, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
+import { bradburyDeployment, bradburyEndpoint, createBradburyClient, depositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
 export const code = readFileSync(
   fileURLToPath(
@@ -60,13 +61,18 @@ export function inputs(job: Job, j: Judgment) {
   };
   return [job.agreement.brief, JSON.stringify(e.files), milestone.rubric, JSON.stringify(metadata)];
 }
-const evm = createPublicClient({ transport: http(orbitEndpoint) });
-// Keep public jury observation off the signing RPC's shared source-IP quota.
-// Both official endpoints serve the same Orbit genesis and Phase 3 contracts.
+export function deploymentInputs(args: string[]) {
+  const [brief, submission, rubric, metadata] = args;
+  if (Buffer.byteLength(submission) < 8192) return args;
+  const packed = "deflate-v1:" + deflateSync(submission).toString("base64");
+  return Buffer.byteLength(packed) < Buffer.byteLength(submission) ? [brief,packed,rubric,metadata] : args;
+}
+const evm = createPublicClient({ transport: http(bradburyEndpoint) });
+// The official node forwards supported Orbit operations. Public observation can also use the L2 RPC.
 const juryReader = createPublicClient({transport:fallback([
   http(bradburyEndpoint,{retryCount:0,timeout:4000}),http(orbitEndpoint,{retryCount:0,timeout:4000}),
 ],{retryCount:0})});
-const observer = createBradburyClient();
+const observer = createBradburyClient(undefined, bradburyEndpoint);
 export async function envelopeFinalized(j: Judgment, io = evm) {
   if (!j.signed || !j.evmTx || keccak256(j.signed) !== j.evmTx) return false;
   const receipt = await io.getTransactionReceipt({hash:j.evmTx});
@@ -161,7 +167,7 @@ async function connect() {
 export async function bradburyPreflight(wallet?: Address) {
   const client = await connect();
   const [fees, balance] = await Promise.all([
-    client.estimateTransactionFees(juryFeeOptions),
+    quoteJuryFees(wallet),
     wallet ? evm.getBalance({ address: wallet }) : undefined,
   ]);
   return {
@@ -198,6 +204,9 @@ export async function bradbury(privateKey: Hash) {
       const signer: typeof account = {
         ...account,
         async signTransaction(transaction, options) {
+          // The SDK substitutes 200,000 gas when simulation fails. This evaluator's deployment
+          // requires substantially more. Retry the estimate before creating a durable envelope.
+          if (!transaction.gas || transaction.gas <= 200_000n) throw new Error("Waiting for a verified Bradbury deployment gas estimate");
           const raw = await account.signTransaction(transaction, options);
           if (j.signed && j.signed !== raw)
             throw new Review("SDK attempted to replace a journaled deployment");
@@ -207,7 +216,7 @@ export async function bradbury(privateKey: Hash) {
           return raw;
         },
       };
-      const fees = await client.estimateTransactionFees(juryFeeOptions);
+      const fees = await quoteJuryFees(account.address);
       if (fees.feeValue > depositCeiling)
         throw new Review("Quoted deposit exceeds the pilot ceiling of 3 test GEN per milestone");
       if ((await evm.getBalance({ address: account.address })) <= fees.feeValue)
@@ -215,7 +224,7 @@ export async function bradbury(privateKey: Hash) {
       j.tx = await client.deployContract({
         account: signer,
         code: new Uint8Array(code),
-        args,
+        args: deploymentInputs(args),
         fees,
         consensusMaxRotations: 0,
       });

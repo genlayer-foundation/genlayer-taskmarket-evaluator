@@ -289,6 +289,24 @@ export async function requesterRejection(job: Job, timeoutTx: Hash, rejectionTx:
   return verifyRequesterRejection(job, timeout, rejection);
 }
 
+// Use the index as a receipt locator. Only a finalized, fully accounted payout can close the local case.
+export async function externalClaimPayment(job: Job, lookup: (id: string) => Promise<Hash | undefined>) {
+  if (job.phase !== "review" || !job.evidence || job.decision || job.evaluateTx || job.scenario ||
+      job.agreement.mode === "bounty" || job.agreement.evaluatorFeeBps !== 0) return;
+  const tx = await lookup(job.id);
+  if (!tx) return;
+  const [s, r, tip] = await Promise.all([state(job.id,"finalized"),receipt(tx),finalizedHeight()]);
+  if (s.task.id !== job.id || s.task.status !== 4 || s.task.mode !== claimMode || s.verdict.issued ||
+      s.config.evaluator !== zeroAddress || address.parse(s.task.worker) !== job.evidence.worker ||
+      address.parse(s.task.requester) !== job.evidence.requester || r.transactionHash !== tx ||
+      r.blockNumber > tip || r.blockNumber < BigInt(job.evidence.submitBlock)) return;
+  const block = await client.getBlock({blockNumber:r.blockNumber});
+  if (block.hash !== r.blockHash) return;
+  const settlement = await verifyMinedSettlement(job,r,{verdict:"approve",feeToEvaluator:false,
+    awards:[{worker:job.evidence.worker,amount:BigInt(job.agreement.rewardUnits),rank:1}]});
+  return {settlement, completedAt:new Date(Number(block.timestamp)*1000).toISOString()};
+}
+
 export async function recoverVerdict(job: Job) {
   const fromBlock = BigInt(job.verdictCursor ?? job.evidence!.submitBlock);
   const tip = await client.getBlockNumber();

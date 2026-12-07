@@ -53,7 +53,10 @@ function validRecord(row, group) {
   const settled = group === "evaluations", active = group === "inProgress";
   if (!Number.isFinite(Date.parse(settled ? row.completedAt : row.updatedAt))) return false;
   if (settled) {
-    if (row.settledBy !== undefined && (row.settledBy !== "requester" || row.verdict !== "needs_review" ||
+    if (row.settledBy === "taskmarket") {
+      if (row.settlementKind !== "payment" || row.settlement?.tx !== row.settlementTx ||
+          !["error","needs_review","no_verdict"].includes(row.verdict)) return false;
+    } else if (row.settledBy !== undefined && (row.settledBy !== "requester" || row.verdict !== "needs_review" ||
         row.settlementKind !== "refund" || !units.test(row.workerFeeUnits) || !transaction.test(row.timeoutTx))) return false;
     if (!transaction.test(row.settlementTx) || !["payment","refund"].includes(row.settlementKind) || !units.test(row.amountUnits)) return false;
   } else if (row.settlementTx || !units.test(row.rewardUnits)) return false;
@@ -65,6 +68,7 @@ function validRecord(row, group) {
     const outcomes = ["approve","partial","reject"];
     if (!settled || row.settledBy === "requester") outcomes.push("needs_review");
     if (!settled) outcomes.push("finalized","error");
+    if (row.settledBy === "taskmarket") outcomes.push("error","no_verdict","needs_review");
     if (!outcomes.includes(row.verdict)) return false;
   }
   return Array.isArray(row.rulings) && row.rulings.length > 0 && row.rulings.every(m => {
@@ -72,7 +76,7 @@ function validRecord(row, group) {
     if (m.webDomains !== undefined && !(Array.isArray(m.webDomains) && m.webDomains.every(h => typeof h === "string"))) return false;
     if (m.entryIssue !== undefined) return row.mode === "bounty" && transaction.test(m.entryTx) &&
       !m.tx && !m.result && typeof m.entryIssue === "string";
-    if ((active || group === "closed") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
+    if ((active || group === "closed" || row.settledBy === "taskmarket") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
     return transaction.test(m.tx) && typeof m.reason === "string" && ["approve","reject","needs_review","error"].includes(m.result);
   });
 }
@@ -85,7 +89,8 @@ function milestones(row, snapshot) {
       observed.submissionClosedAt ? "No submission received" : "Awaiting submission";
   } else if (observed.phase === "window_closed") waiting = "Evaluator deadline passed";
   return row.rulings.map(r => {
-    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase, status: r.tx ? "Pending" : waiting};
+    const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase,
+      status: row.settledBy === "taskmarket" ? "No verified jury decision" : r.tx ? "Pending" : waiting};
     if (r.entryIssue) return {...base, status:"Ineligible entry", entryIssue:r.entryIssue};
     if (r.result) return {...base, status: "Finalized", result: {verdict: r.result, reasoning: r.reason}};
     const m = snapshot?.milestones.find(item => item.milestone === r.milestone);
@@ -106,6 +111,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   let category = inProgress ? "Case in progress" : "Final jury decision";
   if (!inProgress && ms.length && ms.every(m => m.entryIssue)) category = "Bounty eligibility decision";
   if (buyerAction) category = "Escrow pending";
+  if (row.settledBy === "taskmarket") category = "Worker paid on Taskmarket";
   if (["expired", "cancelled", "window_closed"].includes(stage)) category = "Closed without a payment verdict";
   meta.append(element("strong", category), element("span", network.label), time);
   const headline = row.brief.length <= 160 ? row.brief : row.brief.match(/^.{1,157}?[.!?](?=\s)/s)?.[0] ||
@@ -151,7 +157,10 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     items.append(item);
   });
   detail.append(items, link("Task on Taskmarket", network.task + row.id));
-  if (row.settledBy === "requester") {
+  if (row.settledBy === "taskmarket") {
+    card.append(element("p", "Taskmarket paid the worker " + money(row.amountUnits, network.token) +
+      " after the evaluator was removed. Internet Court issued no payment verdict."));
+  } else if (row.settledBy === "requester") {
     card.append(element("p", "The buyer rejected the delivery after the evaluator timeout. " +
       money(row.workerFeeUnits, network.token) + " went to the worker as the agreed rejection fee and " +
       money(row.amountUnits, network.token) + " returned to the buyer."),

@@ -19,6 +19,7 @@ export type Ports = {
   envelopeFinalized?: (judgment: Judgment) => Promise<boolean>;
   relay: typeof tempo.relay;
   settlement: typeof tempo.settlement;
+  externalClaimPayment?: typeof tempo.externalClaimPayment;
   recoverVerdict: typeof tempo.recoverVerdict;
   verifySent: typeof tempo.verifySent;
   observeDispute?: typeof tempo.observeDispute;
@@ -27,6 +28,7 @@ export type Ports = {
   claimSubmission?: typeof evidence.currentClaimSubmission;
 };
 const unsupportedTerms = "Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms";
+const nextPaymentCheck = new Map<string, number>();
 function assertTerms(job: Job, s: MarketState, wallet: Address) {
   if (
     !sameProject(job.project,s.project) ||
@@ -124,11 +126,24 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     return;
   }
   if (["expired", "cancelled", "window_closed"].includes(job.phase)) return;
+  if (job.phase === "review" && job.evidence && !job.decision && !job.evaluateTx && !job.scenario &&
+      job.agreement.mode !== "bounty" && p.externalClaimPayment && (nextPaymentCheck.get(job.id) ?? 0) <= Date.now()) {
+    nextPaymentCheck.set(job.id, Date.now()+300_000);
+    try {
+      const payment = await p.externalClaimPayment(job,evidence.indexedClaimPayment);
+      if (payment) {
+        Object.assign(job,payment,{settledOutsideCourt:true,phase:"settled"});
+        nextPaymentCheck.delete(job.id);
+        persist();
+        return;
+      }
+    } catch { /* Retry a delayed index or an unverified receipt without changing the jury record. */ }
+  }
   const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
   const retryBountyEligibility = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode === "bounty" &&
     ["Submission exceeds text budget", "Unsupported submission media type"].includes(job.message ?? "");
   const retryClaimMedia = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode !== "bounty" &&
-    job.message === "Unsupported submission media type" && !job.claimMediaRechecked;
+    job.message === "Unsupported submission media type" && !job.claimSourceMediaRechecked;
   const held = job.phase === "review" && !retryBountyEligibility && !retryClaimMedia;
   const checkHeldVerdict=!!(held && job.decision && job.evidence && job.evaluateTx);
   if (held && !beforeEvaluation && !checkHeldVerdict) return;
@@ -139,7 +154,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
   try {
     if (retryBountyEligibility || retryClaimMedia) {
       // Only reopen old file-type holds before any evidence or jury is committed.
-      if (retryClaimMedia) job.claimMediaRechecked = true;
+      if (retryClaimMedia) {job.claimMediaRechecked = true; job.claimSourceMediaRechecked = true;}
       job.phase = "tracked";
       save();
     }

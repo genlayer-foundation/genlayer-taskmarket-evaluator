@@ -159,6 +159,9 @@ describe("public evidence", () => {
     expect(verified.files[0].text).toBe("A public guide.");
     expect(verified.publicFiles).toEqual([{name:"briefing.MD",bytes:15,mime:"application/octet-stream; charset=utf-8"}]);
     await expect(read("guide.pdf")).rejects.toThrow("media type");
+    const source = await read("arithmetic.py",stringToBytes("print(2 + 2)"));
+    expect(source.files[0].text).toBe("print(2 + 2)");
+    await expect(read("arithmetic.py",Uint8Array.of(0,255))).rejects.toThrow();
     await expect(read("guide.md",Uint8Array.of(255))).rejects.toThrow("UTF-8");
     await expect(read("guide.md",Uint8Array.of(65,0,66))).rejects.toThrow("media type");
     await expect(read("briefing.md",undefined,"file")).rejects.toThrow("submitted bytes");

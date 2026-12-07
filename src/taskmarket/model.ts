@@ -180,6 +180,7 @@ export type Job = {
   phase: "tracked" | "evaluating" | "ready" | "appealing" | "disputed" | "review" | "settled" | "expired" | "cancelled" | "window_closed";
   evidence?: Evidence;
   claimMediaRechecked?: true;
+  claimSourceMediaRechecked?: true;
   workerStake?: {units:string; penaltyTo:"requester"|"protocol"};
   postedDescriptionHash?: Hash;
   project?: ProjectBinding;
@@ -196,6 +197,7 @@ export type Job = {
   evaluateTx?: Hash;
   finalizeTx?: Hash;
   settlement?: Settlement;
+  settledOutsideCourt?: true;
   requesterResolution?: RequesterResolution;
   message?: string;
   updated: string;

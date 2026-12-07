@@ -76,6 +76,11 @@ export async function taskDetail(id: string) {
   if (t.id !== id) throw new Review("Task ID differs from the tracked ID");
   return t;
 }
+export async function indexedClaimPayment(id: string) {
+  const task = await json(id);
+  if (task.id !== id || task.chainId !== chainId || task.status !== "completed" || task.awards?.length !== 1) return;
+  return hash.parse(task.awards[0].settlementTxHash);
+}
 const subSchema = z.object({
   id: z.string().uuid(),
   taskId: hash,
@@ -214,8 +219,10 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   let entryIssue: BountyEntryIssue | undefined;
   if (entries.reduce((sum, e) => sum + e.sizeBytes, 0) > MAX_TEXT) entryIssue = bountyEntryIssues.size;
   const genericText = (e: typeof entries[number]) => /^application\/octet-stream(;|$)/i.test(e.mimeType) &&
-    /\.(?:md|markdown|txt|csv|json)$/i.test(e.fileName);
-  if (!entryIssue && entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType) && !genericText(e)))
+    /\.(?:md|markdown|txt|csv|json|py)$/i.test(e.fileName);
+  const pythonSource = (e: typeof entries[number]) => /\.py$/i.test(e.fileName) &&
+    /^(?:text|application)\/x-python(?:-script)?(;|$)/i.test(e.mimeType);
+  if (!entryIssue && entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType) && !genericText(e) && !pythonSource(e)))
     entryIssue = bountyEntryIssues.media;
   // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
   if (entryIssue) return {...evidence, files:[], entryIssue};
@@ -240,7 +247,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
       entryIssue = bountyEntryIssues.encoding;
       continue; // Check the remaining artifact receipts and bytes before recording an exclusion.
     }
-    if (genericText(e) && /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+    if ((genericText(e) || pythonSource(e)) && /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
       entryIssue = bountyEntryIssues.media;
       continue;
     }

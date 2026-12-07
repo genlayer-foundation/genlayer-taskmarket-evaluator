@@ -6,6 +6,21 @@ from datetime import datetime
 import hashlib
 import json
 import re
+import base64
+import zlib
+
+
+def decode_submission(value: str) -> str:
+    if not value.startswith("deflate-v1:"):
+        return value
+    # The worker sends at most 48 KiB of verified files. JSON escaping can expand those bytes.
+    if len(value) > 400_000:
+        raise ValueError("Submission envelope too large")
+    stream = zlib.decompressobj()
+    data = stream.decompress(base64.b64decode(value[11:], validate=True), 400_001)
+    if len(data) > 400_000 or not stream.eof or stream.unused_data or stream.unconsumed_tail:
+        raise ValueError("Invalid submission envelope")
+    return data.decode("utf-8")
 
 
 def evidence_anchors(task_spec, rubric, submission):
@@ -99,6 +114,7 @@ class AcpEvaluator(gl.contract.Contract):
         metadata_json: str,
     ):
         self.task_spec = task_spec
+        submission = decode_submission(submission)
         self.submission = submission
         self.rubric = rubric
         self.metadata_json = metadata_json

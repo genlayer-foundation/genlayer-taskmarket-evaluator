@@ -157,6 +157,22 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertEqual((row["settledBy"], row["verdict"], row["amountUnits"], row["workerFeeUnits"]),
                          ("requester", "needs_review", "800000", "200000"))
 
+    def test_external_payment_closes_a_case_without_inventing_a_ruling(self):
+        job = self.job
+        job.pop("decision")
+        for judgment in job["judgments"]:
+            judgment.pop("result", None)
+        job["completedAt"] = job["updated"]
+        job["settledOutsideCourt"] = True
+        receipt = job["settlement"]
+        receipt["transfers"] = [{"role":"worker","recipient":job["evidence"]["worker"],"units":receipt["units"]}]
+        self.save("paid", job)
+        feed = host.receipt_feed(self.db)
+        row, = feed["evaluations"]
+        self.assertFalse(feed["inProgress"])
+        self.assertEqual((row["verdict"], row["settledBy"], row["settlementTx"]), ("no_verdict", "taskmarket", receipt["tx"]))
+        self.assertNotIn("result",row["rulings"][0])
+
     def test_public_milestone_reports_agreed_web_access(self):
         self.job["agreement"]["milestones"][0]["webDomains"] = ["docs.genlayer.com"]
         self.save("live", self.job)

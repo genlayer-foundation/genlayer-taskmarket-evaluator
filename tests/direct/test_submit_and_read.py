@@ -1,6 +1,8 @@
 """Tests for evaluation results — requires LLM mocks."""
 
 import json
+import base64
+import zlib
 
 from .conftest import model_reply
 
@@ -30,6 +32,15 @@ def test_approve_verdict(direct_vm, direct_deploy):
     assert result["score"] == 87
     assert result["confidence"] == 92
     assert result["success"] is True
+
+
+def test_large_submission_round_trips_before_judging(direct_vm, direct_deploy):
+    submission = json.dumps([{"name":"audit.md","text":"Evidence café.\n" * 1500}], ensure_ascii=False)
+    envelope = "deflate-v1:" + base64.b64encode(zlib.compress(submission.encode())).decode()
+    _mock_eval(direct_vm)
+    contract = direct_deploy("contracts/acp_evaluator.py", "spec", envelope, "rubric", "{}")
+    assert contract.get_input()["submission"] == submission
+    assert contract.get_result()["verdict"] == "approve"
 
 
 def test_reject_verdict(direct_vm, direct_deploy):

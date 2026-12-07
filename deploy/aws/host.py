@@ -325,6 +325,13 @@ def receipt_feed(database, chain=42431):
             row["rulings"].append(ruling)
         if job["phase"] == "window_closed":
             closed.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
+        elif job["phase"] == "settled" and job.get("settledOutsideCourt") and row.get("settlement"):
+            receipt = job["settlement"]
+            outcomes = {r.get("result") for r in row["rulings"]}
+            verdict = "error" if "error" in outcomes else "needs_review" if "needs_review" in outcomes else "no_verdict"
+            evaluations.append(dict(row, completedAt=job["completedAt"], verdict=verdict,
+                                    settledBy="taskmarket", settlementKind=receipt["kind"],
+                                    amountUnits=receipt["units"], settlementTx=receipt["tx"]))
         elif not row["rulings"] or not all("result" in ruling or "entryIssue" in ruling for ruling in row["rulings"]):
             in_progress.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
         elif job["phase"] == "settled" and job.get("requesterResolution"):

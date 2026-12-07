@@ -28,10 +28,10 @@ export async function verifyMinedSettlement(job: Job, receipt: TransactionReceip
 
 export function verifySettlement(job: Job, receipt: TransactionReceipt, plan?: SettlementPlan, protocolRecipient?: Address): Settlement {
   const {decision, evidence} = job;
-  if (!decision || !evidence || evidence.chainId!==chainId || address.parse(evidence.diamond)!==diamond.toLowerCase() ||
+  if ((!decision && !plan) || !evidence || evidence.chainId!==chainId || address.parse(evidence.diamond)!==diamond.toLowerCase() ||
       evidence.taskId!==job.id || receipt.status !== "success") throw new Review("Missing settlement evidence");
-  const {verdict, awards, feeToEvaluator} = plan ?? {verdict:decision.verdict, feeToEvaluator:true,
-    awards:decision.verdict === "reject" ? [] : [{worker:decision.worker, amount:BigInt(decision.awardUnits), rank:1}]};
+  const {verdict, awards, feeToEvaluator} = plan ?? {verdict:decision!.verdict, feeToEvaluator:true,
+    awards:decision!.verdict === "reject" ? [] : [{worker:decision!.worker, amount:BigInt(decision!.awardUnits), rank:1}]};
   const logs = receipt.logs.filter(l => l.address.toLowerCase() === diamond.toLowerCase());
   const payouts = parseEventLogs({abi:proofEvents,eventName:"TaskCompleted",logs});
   const cancellations = parseEventLogs({abi:proofEvents,eventName:"TaskCancelled",logs});
