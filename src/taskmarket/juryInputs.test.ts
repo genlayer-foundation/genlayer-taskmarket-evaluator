@@ -5,7 +5,7 @@ import {decodeAbiParameters, toRlp, toHex, hexToBytes, keccak256, sha256, zeroHa
 import {generatePrivateKey, privateKeyToAccount} from "viem/accounts";
 import {inputParts, stageJuryInputs, stagedDescriptor} from "./juryInputs.js";
 import {abi} from "genlayer-js";
-import {canReplaceJury, checkedOriginalProgram, deploymentInputs} from "./bradbury.js";
+import {canReplaceJury, checkedOriginalProgram, deploymentInputs, finalizedTimeout} from "./bradbury.js";
 import type {Judgment} from "./model.js";
 
 describe("jury recovery", () => {
@@ -54,5 +54,16 @@ describe("jury recovery", () => {
     expect(canReplaceJury({...j,contract:"0x1111111111111111111111111111111111111111"},"accepted",future,"FINISHED_WITH_ERROR")).toBe(false);
     expect(canReplaceJury(j,"undetermined",Date.now()-1)).toBe(false);
     expect(canReplaceJury({...j,replaces:{tx:zeroHash,evmTx:zeroHash,rotations:5}},"undetermined",future)).toBe(false);
+  });
+  it("recovers a finalized timeout without a proposal only from a closed consensus decision", () => {
+    const decision = {exists:true,decisionId:1n,appealDeadline:5000n,status:12,result:0,resultHash:zeroHash};
+    const lifecycle = {storedStatus:7,decisionActive:false,latestDecision:decision};
+    expect(finalizedTimeout(lifecycle,5000n)).toBe("leader-timeout");
+    expect(finalizedTimeout({...lifecycle,latestDecision:{...decision,status:11}},5001n)).toBe("validators-timeout");
+    for (const change of [{exists:false},{decisionId:0n},{appealDeadline:0n},{status:5},{result:1},{resultHash:keccak256("0x01")}])
+      expect(finalizedTimeout({...lifecycle,latestDecision:{...decision,...change}},5001n)).toBeUndefined();
+    expect(finalizedTimeout({...lifecycle,storedStatus:12},5001n)).toBeUndefined();
+    expect(finalizedTimeout({...lifecycle,decisionActive:true},5001n)).toBeUndefined();
+    expect(finalizedTimeout(lifecycle,4999n)).toBeUndefined();
   });
 });

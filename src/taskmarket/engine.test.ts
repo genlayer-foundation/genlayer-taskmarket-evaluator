@@ -198,6 +198,29 @@ describe("Taskmarket worker", () => {
     expect(held.decision).toBeUndefined();
     expect(h.counts()).toEqual({deployments:2,writes:0,finalizations:0});
   });
+  it("revisits an original timeout on an active bounty and leaves an exhausted replacement closed", async () => {
+    const h = harness(), job = h.get();
+    job.agreement.mode = "bounty"; db.save(job);
+    Object.assign(h.s.task,{mode:bountyMode,status:0,expiryTime:1n,worker:zeroAddress,deliverable:zeroHash});
+    h.s.now = 2000; h.s.contest = {count:2n,deadline:200000,block:50n};
+    const one = await h.p.collect(job,{requester:h.s.task.requester,worker:fixtureAddress("5"),
+      evaluator:h.p.wallet,deliverable:digest("one")},async () => 1n);
+    const two = {...one,worker:fixtureAddress("6"),submitTx:digest("two")};
+    h.p.collectBounty = vi.fn().mockResolvedValue([one,two]);
+    await h.tick();
+    const active = h.get(), issue = "Finalized consensus did not accept the ruling";
+    for (const j of active.judgments) Object.assign(j,{bradburyPhase:3,tx:digest(j.milestone),
+      evmTx:digest(j.milestone+" deployment"),finalJuryIssue:issue});
+    active.judgments[1].replaces = {tx:digest("original"),evmTx:digest("original deployment"),rotations:5};
+    db.save(active);
+    h.p.judge = vi.fn();
+    await h.tick();
+    expect(h.p.judge).toHaveBeenCalledOnce();
+    expect(vi.mocked(h.p.judge).mock.calls[0][1].entryTx).toBe(one.submitTx);
+    expect(h.get().judgments[0].finalJuryIssue).toBeUndefined();
+    expect(h.get().judgments[1]).toEqual(active.judgments[1]);
+    expect(h.counts().writes).toBe(0);
+  });
   it("rechecks an existing unsupported claim attachment once and preserves existing rulings", async () => {
     const h = harness();
     const job = h.get();

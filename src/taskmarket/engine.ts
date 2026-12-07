@@ -337,13 +337,15 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       if (claimSubmittedAt + s.config.evaluationWindow * 1000 < s.now)
         throw new Review("Evaluation deadline passed");
     }
-    if (retryUnscored) {
-      // Only a live, unissued assignment reaches here. The jury reader verifies the final onchain
-      // outcome and appeal cutoff before it grants the single replacement for each unscored entry.
+    // Older workers could mark a leader timeout as unscored while other entries were still
+    // running. Recheck it in the same round-robin queue with the usual onchain and deadline guards.
+    if (retryUnscored || (job.phase === "evaluating" && job.bountyEntries && !job.scenario && !job.decision)) {
       for (const candidate of job.judgments) {
         if (unscored(candidate) && finalWithoutScore.has(candidate.finalJuryIssue ?? ""))
           delete candidate.finalJuryIssue;
       }
+    }
+    if (retryUnscored) {
       job.phase = "evaluating";
       save();
       return;

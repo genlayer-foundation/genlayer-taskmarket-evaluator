@@ -6,7 +6,7 @@ import { testnetBradbury } from "genlayer-js/chains";
 import { TransactionHashVariant, type Hash as GenHash } from "genlayer-js/types";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  createPublicClient, decodeFunctionData, fromRlp, hexToBytes, zeroAddress,
+  createPublicClient, decodeFunctionData, fromRlp, hexToBytes, zeroAddress, zeroHash,
   fallback,
   http,
   keccak256,
@@ -106,14 +106,29 @@ export type LiveRuling = {
   deadline?: number;
   result?: { verdict: string; reasoning: string };
 };
-export async function observeRuling(tx: Hash, lifecycleOnly = false): Promise<LiveRuling> {
+type JuryLifecycle = {
+  storedStatus: number;
+  decisionActive: boolean;
+  latestDecision: { exists: boolean; decisionId: bigint; appealDeadline: bigint; status: number; result: number; resultHash: Hash };
+};
+async function readJuryLifecycle(tx: Hash) {
   const { address: data, abi } = testnetBradbury.consensusDataContract!;
   const block = await juryReader.getBlock();
   const lifecycle = await juryReader.readContract({ address: data, abi, functionName: "getTransactionLifecycle",
-    args: [tx, block.timestamp], blockNumber: block.number }) as {
-      storedStatus: number; decisionActive: boolean;
-      latestDecision: { decisionId: bigint; appealDeadline: bigint };
-    };
+    args: [tx, block.timestamp], blockNumber: block.number }) as JuryLifecycle;
+  return {block,lifecycle};
+}
+// A leader can time out before proposing anything. The SDK derives the finalized outcome
+// from the vote result, which is Idle in this case. Consensus retains the decision status.
+export function finalizedTimeout(lifecycle: JuryLifecycle, timestamp: bigint) {
+  const d = lifecycle.latestDecision;
+  if (lifecycle.storedStatus !== 7 || lifecycle.decisionActive || !d.exists || d.decisionId <= 0n ||
+      d.appealDeadline <= 0n || timestamp < d.appealDeadline || d.result !== 0 || d.resultHash !== zeroHash) return;
+  if (d.status === 12) return "leader-timeout";
+  if (d.status === 11) return "validators-timeout";
+}
+export async function observeRuling(tx: Hash, lifecycleOnly = false): Promise<LiveRuling> {
+  const {block,lifecycle} = await readJuryLifecycle(tx);
   const status = ["Unknown", "Pending", "Proposing", "Committing", "Revealing", "Accepted",
     "Undetermined", "Finalized", "Canceled", "Appeal revealing", "Appeal committing",
     "Validators timeout", "Leader timeout", "Leader revealing"][Number(lifecycle.storedStatus)] ?? "Processing";
@@ -337,14 +352,20 @@ export async function bradbury(privateKey: Hash) {
     if (!j.tx) return;
     const tx = await client.getTransaction({ hash: j.tx as GenHash });
     if (tx.lifecycle.state !== "finalized" && tx.lifecycle.state !== "canceled") return;
-    if (tx.lifecycle.state === "finalized" && tx.lifecycle.outcome === "accepted" &&
+    let outcome = tx.lifecycle.state === "finalized" ? tx.lifecycle.outcome : undefined;
+    if (tx.lifecycle.state === "finalized" && !outcome) {
+      const {block,lifecycle} = await readJuryLifecycle(j.tx);
+      outcome = finalizedTimeout(lifecycle,block.timestamp);
+      if (!outcome) throw new Error("Waiting for a verifiable finalized Bradbury outcome");
+    }
+    if (outcome === "accepted" &&
         (!tx.txExecutionResultName || tx.txExecutionResultName === "NOT_VOTED"))
       throw new Error("Waiting for Bradbury to return the finalized execution result");
     const failure = tx.lifecycle.state === "canceled" ? "Bradbury consensus ended " + tx.statusName
-      : tx.lifecycle.outcome !== "accepted" ? "Finalized consensus did not accept the ruling"
+      : outcome !== "accepted" ? "Finalized consensus did not accept the ruling"
       : tx.txExecutionResultName === "FINISHED_WITH_ERROR" ? "Finalized deployment did not execute successfully"
       : tx.txExecutionResultName !== "FINISHED_WITH_RETURN" ? "Unexpected finalized execution status" : undefined;
-    if (tx.lifecycle.state === "finalized" && canReplaceJury(j,tx.lifecycle.outcome,deadlineMs,tx.txExecutionResultName)) {
+    if (tx.lifecycle.state === "finalized" && canReplaceJury(j,outcome,deadlineMs,tx.txExecutionResultName)) {
       const observed = await observeRuling(j.tx,true);
       if (observed.status !== "Finalized" || !observed.deadline || observed.deadline*1000>Date.now()) return;
       const rotations = await fundedJuryRotations();
