@@ -29,6 +29,24 @@ export type Ports = {
 };
 const unsupportedTerms = "Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms";
 const nextPaymentCheck = new Map<string, number>();
+const nextBountyObservation = new Map<string, number>();
+
+function nextJudgment(job: Job, unfinished: Judgment[], allowFresh: boolean) {
+  const reserved = unfinished.find(pendingEnvelope);
+  if (reserved) return reserved;
+  if (!job.bountyEntries) return unfinished.find(j => allowFresh || j.tx || j.evmTx);
+  const fresh = allowFresh && unfinished.find(j => !j.tx);
+  if (fresh) return fresh;
+  // Rotate reads so one slow consensus round never stalls other entries or their replacements.
+  const active = unfinished.filter(j => j.tx || j.evmTx);
+  if (!active.length) {
+    nextBountyObservation.delete(job.id);
+    return;
+  }
+  const cursor = (nextBountyObservation.get(job.id) ?? 0) % active.length;
+  nextBountyObservation.set(job.id, cursor + 1);
+  return active[cursor];
+}
 function assertTerms(job: Job, s: MarketState, wallet: Address) {
   if (
     !sameProject(job.project,s.project) ||
@@ -87,7 +105,7 @@ async function recoverProjectBinding(job:Job, p:Ports, observedAt:number) {
   }
   return project;
 }
-const pendingEnvelope = (j: Judgment) => !!j.signed && !j.tx;
+const pendingEnvelope = (j: Judgment) => !!j.inputUpload || (!!j.signed && !j.tx);
 
 export async function advanceJobs(jobs: Job[], p: Ports, save: (job: Job) => void) {
   // The worker lock serializes ticks. Rebuild the reservation from the journal after each restart.
@@ -99,7 +117,11 @@ export async function advanceJobs(jobs: Job[], p: Ports, save: (job: Job) => voi
       // A deadline or review hold can stop replay. Release the nonce only after the
       // original envelope is mined on the finalized chain. Retain its transaction hash.
       for (const j of job.judgments.filter(pendingEnvelope)) {
-        if (await p.envelopeFinalized(j).catch(() => false)) {
+        if (j.inputUpload) {
+          // Finish only the reserved immutable data write, even if the market closed mid-upload.
+          // Preserve the hold reason and keep other juries from colliding with its nonce.
+          await p.judge(job,j,()=>save(job),0).catch(()=>undefined);
+        } else if (await p.envelopeFinalized(j).catch(() => false)) {
           delete j.signed;
           save(job);
         }
@@ -144,7 +166,12 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     ["Submission exceeds text budget", "Unsupported submission media type"].includes(job.message ?? "");
   const retryClaimMedia = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode !== "bounty" &&
     job.message === "Unsupported submission media type" && !job.claimSourceMediaRechecked;
-  const held = job.phase === "review" && !retryBountyEligibility && !retryClaimMedia;
+  const unscored = (j:Judgment) => j.bradburyPhase===3 && !!j.tx && !!j.evmTx && !j.result && !j.contract && !j.replaces;
+  const retryUnscored = job.phase==="review" && !!job.evidence && !job.scenario && !job.decision && !job.evaluateTx &&
+    !job.finalizeTx && !job.settlement && !job.requesterResolution && !job.nativeDispute && !job.marketAppeal &&
+    (job.message==="Finalized consensus did not accept the ruling" || job.message==="A bounty jury ended without a verified score. The court cannot rank every eligible entry.") &&
+    job.judgments.some(j=>unscored(j) && (!job.bountyEntries || j.finalJuryIssue==="Finalized consensus did not accept the ruling"));
+  const held = job.phase === "review" && !retryBountyEligibility && !retryClaimMedia && !retryUnscored;
   const checkHeldVerdict=!!(held && job.decision && job.evidence && job.evaluateTx);
   if (held && !beforeEvaluation && !checkHeldVerdict) return;
   const save = () => {
@@ -309,10 +336,19 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       if (claimSubmittedAt + s.config.evaluationWindow * 1000 < s.now)
         throw new Review("Evaluation deadline passed");
     }
+    if (retryUnscored) {
+      // Only a live, unissued assignment reaches here. The jury reader verifies the final onchain
+      // outcome and appeal cutoff before it grants the single replacement for each unscored entry.
+      for (const candidate of job.judgments) {
+        if (unscored(candidate) && candidate.finalJuryIssue==="Finalized consensus did not accept the ruling")
+          delete candidate.finalJuryIssue;
+      }
+      job.phase = "evaluating";
+      save();
+      return;
+    }
     const unfinished = job.judgments.filter(r => !r.entryIssue && !r.finalJuryIssue && !r.result);
-    const j = unfinished.find(pendingEnvelope) ??
-      (allowFreshRuling && job.bountyEntries ? unfinished.find(r => !r.tx) : undefined) ??
-      unfinished.find(r => allowFreshRuling || r.tx || r.evmTx);
+    const j = nextJudgment(job, unfinished, allowFreshRuling);
     if (!j && unfinished.length) return;
     if (job.project && ((!j && job.decision && !job.evaluateTx) || (j && !j.tx && !j.evmTx && !j.signed))) {
       const project = await (p.recheckProject ?? verifyPublicProject)(await (p.taskDetail ?? evidence.taskDetail)(job.id),s.project);
@@ -323,9 +359,11 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     if (j) {
       if (!j.signed && !j.tx && !j.evmTx && !j.contract) {
         if (p.casePublished && !p.casePublished(job)) return;
-        const submittedAt = claimSubmittedAt ?? await p.deadlineFromTransaction(entryEvidence(job,j).submitTx, 0);
-        j.submittedAtUTC = new Date(submittedAt).toISOString();
-        j.taskExpiresAtUTC = new Date(Number(s.task.expiryTime) * 1000).toISOString();
+        if (!j.replaces) {
+          const submittedAt = claimSubmittedAt ?? await p.deadlineFromTransaction(entryEvidence(job,j).submitTx, 0);
+          j.submittedAtUTC = new Date(submittedAt).toISOString();
+          j.taskExpiresAtUTC = new Date(Number(s.task.expiryTime) * 1000).toISOString();
+        }
       }
       await p.judge(job, j, save, s.contest?.deadline ?? claimSubmittedAt! + s.config.evaluationWindow * 1000);
       save();

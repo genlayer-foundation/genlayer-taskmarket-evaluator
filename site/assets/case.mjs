@@ -32,6 +32,10 @@ function render(data) {
   for (const m of data.milestones) {
     const card = el("article", ""); card.className = "live-milestone";
     card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",m.entryIssue || evidenceLabel(m.webDomains)));
+    if (validId(m.originalJury)) {
+      card.append(el("p","The first jury closed without a verdict. One replacement jury can review the same submission under the original rules."),
+        link("View the original jury","https://scan.bradbury.genlayer.com/tx/" + m.originalJury));
+    }
     if (m.refreshPending) card.append(el("p","Last observed ruling. Reconnecting to Bradbury. Open the ruling to check the current appeal status."));
     if (validId(m.entryTx)) {
       card.append(link(m.entryTx === data.bounty?.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry",

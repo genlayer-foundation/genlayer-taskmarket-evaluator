@@ -129,6 +129,8 @@ export type Judgment = {
   compareFixedClaim?: true;
   taskExpiresAtUTC?: string;
   submittedAtUTC?: string;
+  replaces?: {tx:Hash; evmTx:Hash; rotations:number};
+  inputUpload?: {address:Address; signed:Hash; signedAt:number};
   signed?: Hash;
   evmTx?: Hash;
   previousEvmTxs?: Hash[];
@@ -178,7 +180,8 @@ export type RequesterResolution = {
 };
 export type Job = {
   juryPolicy?: "proposal-review/v1";
-  fundedBountyRotations?: number;
+  fundedJuryRotations?: number;
+  fundedBountyRotations?: number; // Original bounty journals.
   id: Hash;
   scenario?: string;
   agreement: Agreement;
@@ -296,9 +299,10 @@ function decideMilestones(job: Job): Decision {
     bradburyChainId: 4221,
     evidence,
     agreement,
-    rulings: judgments.map(({ milestone, tx, contract, result, bradburyPhase }) => ({
+    rulings: judgments.map(({ milestone, tx, contract, result, bradburyPhase, replaces }) => ({
       milestone,
       ...(bradburyPhase && { bradburyPhase }),
+      ...(replaces && {originalJury:replaces.tx}),
       tx,
       contract,
       result,

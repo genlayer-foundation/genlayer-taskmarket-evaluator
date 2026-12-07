@@ -31,10 +31,10 @@ export const juryFeeOptions = {
   rotations: [0n],
   totalMessageFees: 0n,
 };
-export const targetBountyRotations = 10n;
+export const targetJuryRotations = 10n;
 export const depositCeiling = 3n * 10n ** 18n;
 export function juryDepositCeiling(rotations: bigint) {
-  if (rotations < 0n || rotations > targetBountyRotations) throw new Error("Unsupported jury rotation count");
+  if (rotations < 0n || rotations > targetJuryRotations) throw new Error("Unsupported jury rotation count");
   // One execution budget per attempt plus room for protocol fees.
   return rotations === 0n ? depositCeiling : (rotations + 2n) * 10n ** 18n;
 }
@@ -47,10 +47,10 @@ const feeViews = parseAbi([
   "function calculateRoundFees((uint256 leaderTimeunitsAllocation,uint256 validatorTimeunitsAllocation,uint256 appealRounds,uint256 executionBudgetPerRound,uint256 executionConsumed,uint256 totalMessageFees,uint256[] rotations,uint256 maxPriceGenPerTimeUnit,uint256 storageFeeMaxGasPrice,uint256 receiptFeeMaxGasPrice),uint256,uint256) view returns (uint256)",
 ]);
 const feeReader = createPublicClient({transport:http(bradburyEndpoint)});
-export async function fundedBountyRotations() {
+export async function fundedJuryRotations() {
   const cap = await feeReader.readContract({address:testnetBradbury.feeManagerContract!.address,
     abi:feeViews, functionName:"maxRotationsPerRound"});
-  return cap < targetBountyRotations ? cap : targetBountyRotations;
+  return cap < targetJuryRotations ? cap : targetJuryRotations;
 }
 export async function quoteJuryFees(payer?: Address, rotations = 0n) {
   // The evaluator sets its execution budget explicitly. Quote the fixed distribution on one

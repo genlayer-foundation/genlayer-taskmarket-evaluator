@@ -145,8 +145,9 @@ def serve_cases(bucket, network, socket_path):
                             ("winner" in b and not re.fullmatch(r"0x[0-9a-f]{40}", b["winner"]))):
                         return self.send_error(400)
                 for item in record["milestones"]:
-                    if (set(item) - {"milestone", "status", "tx", "evmTx", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "entryIssue", "score", "refreshPending", "rounds", "history", "quote", "juryStale", "quoteStale"} or
+                    if (set(item) - {"milestone", "status", "tx", "evmTx", "originalJury", "bradburyPhase", "decision", "deadline", "result", "webDomains", "entryTx", "entryIssue", "score", "refreshPending", "rounds", "history", "quote", "juryStale", "quoteStale"} or
                             not valid_jury_fields(item) or
+                            ("originalJury" in item and not re.fullmatch(r"0x[0-9a-f]{64}", item["originalJury"])) or
                             ("refreshPending" in item and item["refreshPending"] is not True) or
                             ("entryIssue" in item and ("bounty" not in record or item.get("entryIssue") not in BOUNTY_ENTRY_ISSUES
                              or "entryTx" not in item or "tx" in item or "result" in item or item.get("status") != "Ineligible entry")) or

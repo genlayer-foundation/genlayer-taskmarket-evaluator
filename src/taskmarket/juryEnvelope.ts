@@ -2,7 +2,7 @@ import { testnetBradbury } from "genlayer-js/chains";
 import { decodeFunctionData, encodeFunctionData, keccak256, parseAbi, parseTransaction,
   recoverTransactionAddress, TransactionReceiptNotFoundError, zeroAddress,
   type Address, type Hash, type PublicClient, type TransactionSerializedLegacy } from "viem";
-import { bradburyDeployment, targetBountyRotations, juryDepositCeiling, juryFeeOptions, type quoteJuryFees } from "../genlayer/bradburyNetwork.js";
+import { bradburyDeployment, targetJuryRotations, juryDepositCeiling, juryFeeOptions, type quoteJuryFees } from "../genlayer/bradburyNetwork.js";
 import type { Judgment } from "./model.js";
 
 export const juryCall = parseAbi([
@@ -41,7 +41,7 @@ export function reservedDeployment(raw: Hash) {
     throw new Error("Unexpected reserved Bradbury deployment");
   const {args:[params]} = decodeFunctionData({abi:juryCall,data:tx.data});
   const rotations = params.maxRotations;
-  if (rotations > targetBountyRotations || params.feesDistribution.rotations.length !== 1 ||
+  if (rotations > targetJuryRotations || params.feesDistribution.rotations.length !== 1 ||
       params.feesDistribution.rotations[0] !== rotations || tx.value > juryDepositCeiling(rotations))
     throw new Error("Unexpected reserved Bradbury rotation budget");
   return {tx,params,rotations,nonce:tx.nonce,gasPrice:tx.gasPrice} as const;

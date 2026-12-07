@@ -94,3 +94,27 @@ def test_out_of_range_result_withholds_verdict(direct_vm, direct_deploy):
     result = contract.get_result()
     assert result["success"] is False
     assert result["verdict"] == "error"
+
+
+def test_staged_inputs_validate_all_bytes_and_reject_corruption(monkeypatch, direct_vm):
+    import hashlib
+    from pathlib import Path
+    import pytest
+    from gltest.direct.loader import load_contract_class
+
+    # Load through the same SDK as direct deployments, then isolate the EVM read.
+    contract = load_contract_class(Path("contracts/acp_evaluator.py"), direct_vm)
+    unpack = contract.__init__.__globals__["staged_inputs"]
+    args = ["brief", "café" * 10000, "rubric", "{}"]
+    raw = json.dumps(args, ensure_ascii=False).encode()
+    compressed = zlib.compress(raw)
+    chunks = {"first": compressed[:17], "second": compressed[17:]}
+    monkeypatch.setitem(unpack.__globals__, "read_input_chunk", chunks.__getitem__)
+    descriptor = {"sha256": hashlib.sha256(raw).hexdigest(), "parts": ["first", "second"]}
+    assert unpack("bradbury-inputs/v1:" + json.dumps(descriptor)) == args
+    descriptor["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="commitment mismatch"):
+        unpack("bradbury-inputs/v1:" + json.dumps(descriptor))
+    chunks["second"] += b"trailing bytes"
+    with pytest.raises(ValueError, match="input size"):
+        unpack("bradbury-inputs/v1:" + json.dumps(descriptor))

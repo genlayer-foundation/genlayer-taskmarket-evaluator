@@ -71,5 +71,5 @@ export class Journal {
 
 export function publicJob(job: Job) {
   const { cursor, verdictCursor, ...visible } = job;
-  return { ...visible, judgments: job.judgments.map(({ signed, ...judgment }) => judgment) };
+  return { ...visible, judgments: job.judgments.map(({ signed, inputUpload, ...judgment }) => judgment) };
 }

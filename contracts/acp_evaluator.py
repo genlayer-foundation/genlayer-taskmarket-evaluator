@@ -1,7 +1,7 @@
 # { "Depends": "py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0" }
 
 import genlayer as gl
-from genlayer.types import u8
+from genlayer.types import Address, u8
 from datetime import datetime
 import hashlib
 import json
@@ -21,6 +21,40 @@ def decode_submission(value: str) -> str:
     if len(data) > 400_000 or not stream.eof or stream.unused_data or stream.unconsumed_tail:
         raise ValueError("Invalid submission envelope")
     return data.decode("utf-8")
+
+
+def read_input_chunk(address):
+    @gl.evm.contract_interface
+    class JuryInputChunk:
+        class View:
+            def read(self) -> bytes: ...
+
+        class Write:
+            pass
+
+    return JuryInputChunk(Address(address)).view().read()
+
+
+def staged_inputs(metadata):
+    descriptor = json.loads(metadata.removeprefix("bradbury-inputs/v1:"))
+    parts = descriptor["parts"]
+    if not isinstance(parts, list) or not 1 <= len(parts) <= 49:
+        raise ValueError("Invalid jury input chunk count")
+    stream = zlib.decompressobj()
+    raw = bytearray()
+    for part in parts:
+        chunk = read_input_chunk(part)
+        if not 0 < len(chunk) <= 16384:
+            raise ValueError("Invalid jury input chunk size")
+        raw.extend(stream.decompress(chunk, 800001 - len(raw)))
+        if len(raw) > 800000 or stream.unused_data or stream.unconsumed_tail:
+            raise ValueError("Invalid jury input size")
+    if not stream.eof or hashlib.sha256(raw).hexdigest() != descriptor["sha256"]:
+        raise ValueError("Jury input commitment mismatch")
+    args = json.loads(raw.decode("utf-8"))
+    if not isinstance(args, list) or len(args) != 4 or not all(isinstance(arg, str) for arg in args):
+        raise ValueError("Invalid jury inputs")
+    return args
 
 
 def evidence_anchors(task_spec, rubric, submission):
@@ -157,8 +191,13 @@ class AcpEvaluator(gl.contract.Contract):
         rubric: str,
         metadata_json: str,
     ):
+        if metadata_json.startswith("bradbury-inputs/v1:"):
+            if task_spec or submission or rubric:
+                raise gl.vm.UserError("Ambiguous jury input transport")
+            task_spec, submission, rubric, metadata_json = staged_inputs(metadata_json)
+        else:
+            submission = decode_submission(submission)
         self.task_spec = task_spec
-        submission = decode_submission(submission)
         self.submission = submission
         self.rubric = rubric
         self.metadata_json = metadata_json

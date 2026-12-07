@@ -36,6 +36,28 @@ describe("participant appeal notices", () => {
       expect(io.send).toHaveBeenCalledTimes(72);
     } finally {db.close(); rmSync(root,{recursive:true,force:true});}
   });
+  it("publishes the original jury before signing a replacement and keeps both links afterward", async () => {
+    const dir = mkdtempSync(join(tmpdir(),"court-replacement-")), db = new Journal(join(dir,"state"));
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      const previous = job.judgments[0];
+      job.phase = "evaluating";
+      const io = {base:"https://court.example", now:Date.now, id:vi.fn(), observe:vi.fn(async () => ({status:"Pending"})),
+        publish:vi.fn(async (_record:LiveCase) => {}), reasons:vi.fn(), send:vi.fn()};
+      const service = new CaseNotices(db,io);
+      await service.update(job);
+      const replaces = {tx:previous.tx!, evmTx:previous.evmTx!, rotations:5};
+      job.judgments = [{milestone:previous.milestone,bradburyPhase:3,replaces}];
+      expect(service.casePublished(job)).toBe(false);
+      await service.update(job);
+      expect(service.casePublished(job)).toBe(true);
+      expect(io.publish.mock.lastCall![0].milestones[0]).toMatchObject({originalJury:replaces.tx, status:"Awaiting replacement jury"});
+      expect(io.publish.mock.lastCall![0].milestones[0].tx).toBeUndefined();
+      job.judgments[0].tx = ("0x"+"7".repeat(64)) as Job["id"];
+      await service.update(job); await service.drain();
+      expect(io.publish.mock.lastCall![0].milestones[0]).toMatchObject({originalJury:replaces.tx, tx:job.judgments[0].tx});
+    } finally {db.close(); rmSync(dir,{recursive:true,force:true});}
+  });
   it("updates a cached held claim once when its verified evaluation window closed", async () => {
     const dir = mkdtempSync(join(tmpdir(),"court-closed-claim-")), db = new Journal(join(dir,"state"));
     try {

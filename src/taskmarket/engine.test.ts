@@ -33,6 +33,23 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
+  it("rechecks a held, unscored claim against its live deadline before reopening it", async () => {
+    const h=harness();
+    await h.tick();
+    const held=h.get();
+    held.phase="review";
+    held.message="Finalized consensus did not accept the ruling";
+    Object.assign(held.judgments[0],{tx:digest("old jury"),evmTx:digest("old deployment"),bradburyPhase:3});
+    db.save(held);
+    await h.tick();
+    expect(h.get().phase).toBe("evaluating");
+    expect(h.get().judgments[0].tx).toBe(digest("old jury"));
+    db.save(held);
+    h.s.now=Number.MAX_SAFE_INTEGER;
+    await h.tick();
+    expect(h.get().phase).toBe("review");
+    expect(h.get().judgments[0].replaces).toBeUndefined();
+  });
   it("resumes a held claim with a worker stake, binds its terms at delivery and holds if they change", async () => {
     const h=harness(), held=h.get();
     held.phase="review";
@@ -162,11 +179,17 @@ describe("Taskmarket worker", () => {
     const two = {...one,worker:fixtureAddress("6"),submitTx:digest("two")};
     h.p.collectBounty = vi.fn().mockResolvedValue([one,two]);
     const judge = h.p.judge;
+    let closeFirst = false;
     h.p.judge = async (job,j,save) => {
-      if (j.tx && j.entryTx === one.submitTx) { j.finalJuryIssue = "Finalized consensus did not accept the ruling"; save(); }
-      else await judge(job,j,save);
+      if (j.tx && j.entryTx === one.submitTx) {
+        if (closeFirst) {j.finalJuryIssue = "Finalized consensus did not accept the ruling"; save();}
+      } else await judge(job,j,save);
     };
-    for (let i=0;i<8;i++) await h.tick();
+    for (let i=0;i<7;i++) await h.tick();
+    expect(h.get().judgments[1].result?.success).toBe(true);
+    expect(h.get().judgments[0].finalJuryIssue).toBeUndefined();
+    closeFirst = true;
+    for (let i=0;i<3;i++) await h.tick();
     const held = h.get();
     expect(held.judgments[1].result?.success).toBe(true);
     expect(held.phase).toBe("review");

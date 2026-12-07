@@ -10,7 +10,7 @@ import { cli } from "./tempo.js";
 import type { Journal } from "./store.js";
 
 const appealGuide = "Either party can ask a larger GenLayer jury to review a provisional ruling. Have a Bradbury wallet funded with test GEN before judging starts. The quote covers the bond and extra jury work. Allow for gas too. A failed appeal can cost you the bond. The appeal must reach the chain before its deadline. A Taskmarket appeal is separate.";
-export type CaseMilestone = LiveRuling & { history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryIssue?: BountyEntryIssue; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
+export type CaseMilestone = LiveRuling & { originalJury?: Hash; history?: DecisionSnapshot[]; juryStale?: true; milestone: string; entryIssue?: BountyEntryIssue; entryTx?: Hash; score?: number; refreshPending?: true; tx?: Hash; evmTx?: Hash; bradburyPhase?: 2 | 3; webDomains?: string[] };
 export type LiveCase = PublicLifecycle & { submissionClosedAt?: number; evaluatorVerdict?: Decision["verdict"]; id: Hash; network: string; phase: string; bounty?: { deadline?: number; winner?: Address; winningEntry?: Hash; verdict?: string }; milestones: CaseMilestone[] };
 type IO = {
   base: string;
@@ -95,7 +95,10 @@ export class CaseNotices {
     ).get(task,event,wallet,task,event,wallet);
   }
   casePublished(job: Job) {
-    return !!this.journal.db.prepare("SELECT 1 FROM live_cases WHERE task=? AND json_extract(body,'$.phase')='evaluating'").get(job.id);
+    const row = this.journal.db.prepare("SELECT body FROM live_cases WHERE task=? AND json_extract(body,'$.phase')='evaluating'").get(job.id);
+    if (!row) return false;
+    const record = JSON.parse(String(row.body)) as LiveCase;
+    return job.judgments.every(j => !j.replaces || record.milestones.some(m=>m.milestone===j.milestone && m.originalJury===j.replaces!.tx));
   }
   private sendNext() {
     if (this.sending.size) return;
@@ -135,7 +138,8 @@ export class CaseNotices {
   }
   private async milestone(job: Job, j: Judgment, previous?: CaseMilestone): Promise<CaseMilestone> {
     if (j.entryIssue) return {milestone:j.milestone, status:"Ineligible entry", entryIssue:j.entryIssue};
-    const tx = j.tx ?? previous?.tx ?? await this.io.id(j);
+    const tx = j.tx ?? (previous?.tx===j.replaces?.tx ? undefined : previous?.tx) ?? await this.io.id(j);
+    if (!tx && j.replaces) return {milestone:j.milestone,status:"Awaiting replacement jury"};
     if (!tx) return { milestone:j.milestone, status:job.phase === "window_closed" || job.message === "Evaluation deadline passed"
       ? "Evaluator deadline passed" : "Awaiting jury" };
     if (j.bradburyPhase !== 3) {
@@ -202,7 +206,7 @@ export class CaseNotices {
     const milestones: CaseMilestone[] = job.evidence ? await Promise.all(job.judgments.map(async j => {
       const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone));
       const domains = (j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find(m => m.id === j.milestone))?.webDomains;
-      return { ...record, ...(domains && {webDomains:domains}), ...(j.entryTx && {entryTx:j.entryTx, score:j.result?.score}) };
+      return { ...record, ...(j.replaces && {originalJury:j.replaces.tx}), ...(domains && {webDomains:domains}), ...(j.entryTx && {entryTx:j.entryTx, score:j.result?.score}) };
     })) : job.agreement.milestones.map(m => ({
       milestone: m.id, webDomains: m.webDomains,
       status: submissionClosedAt ? "No submission received" : job.phase === "window_closed" || job.message === "Evaluation deadline passed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",

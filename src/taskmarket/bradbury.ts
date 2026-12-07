@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { abi as genAbi } from "genlayer-js";
 import { testnetBradbury } from "genlayer-js/chains";
 import { TransactionHashVariant, type Hash as GenHash } from "genlayer-js/types";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  createPublicClient,
+  createPublicClient, decodeFunctionData, fromRlp, hexToBytes, zeroAddress,
   fallback,
   http,
   keccak256,
@@ -17,10 +18,11 @@ import {
   type Hash,
 } from "viem";
 import { address, commitment, entryEvidence, Review, rulingSchema, type Job, type Judgment } from "./model.js";
-import { journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
+import { juryCall, journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
+import { stageJuryInputs, stagedDescriptor } from "./juryInputs.js";
 import { webSources } from "./webSources.js";
 import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
-import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedBountyRotations, targetBountyRotations, juryDepositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
+import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryRotations, targetJuryRotations, juryDepositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
 export const code = readFileSync(
   fileURLToPath(
@@ -167,48 +169,74 @@ async function connect() {
 }
 export async function bradburyPreflight(wallet?: Address) {
   const client = await connect();
-  const bountyRotations = await fundedBountyRotations();
-  const [fees, bountyFees, balance] = await Promise.all([
-    quoteJuryFees(wallet), quoteJuryFees(wallet,bountyRotations),
-    wallet ? evm.getBalance({ address: wallet }) : undefined,
+  const rotations = await fundedJuryRotations();
+  const [fees, balance] = await Promise.all([
+    quoteJuryFees(wallet, rotations), wallet ? evm.getBalance({address:wallet}) : undefined,
   ]);
-  return {
-    network: "Bradbury Phase 3",
-    chainId: client.chain.id,
-    consensus: client.chain.consensusMainContract?.address,
-    schemaVerified: true,
-    depositGEN: formatEther(fees.feeValue),
-    wallet,
-    balanceGEN: balance === undefined ? undefined : formatEther(balance),
-    depositCovered: balance !== undefined && balance > fees.feeValue && fees.feeValue <= juryDepositCeiling(0n),
-    bounty: {targetRotations:Number(targetBountyRotations), rotations:Number(bountyRotations), depositGEN:formatEther(bountyFees.feeValue),
-      depositCovered:balance !== undefined && balance > bountyFees.feeValue && bountyFees.feeValue <= juryDepositCeiling(bountyRotations)},
-  };
+  const budget = {targetRotations:Number(targetJuryRotations), rotations:Number(rotations), depositGEN:formatEther(fees.feeValue),
+    depositCovered:balance !== undefined && balance > fees.feeValue && fees.feeValue <= juryDepositCeiling(rotations)};
+  return {network:"Bradbury Phase 3", chainId:client.chain.id, consensus:client.chain.consensusMainContract?.address,
+    schemaVerified:true, wallet, balanceGEN:balance === undefined ? undefined : formatEther(balance), ...budget, bounty:budget};
 }
-// Pin one policy for the whole case before the first signature. A journal restored with an
-// older jury must verify and finish every entry under the original policy.
-export async function pinJuryPolicy(job: Job, save: () => void, readRotations = fundedBountyRotations) {
-  if (!job.juryPolicy && job.agreement.version === "genlayer-taskmarket/v2" && !job.decision &&
-      job.judgments.every(j => !j.signed && !j.evmTx && !j.tx && !j.contract && !j.result && !j.finalJuryIssue)) {
-    if (job.agreement.mode === "bounty") job.fundedBountyRotations = Number(await readRotations());
+
+// Claims created before rotation funding can have proposal review pinned but no signed jury yet.
+export async function pinJuryPolicy(job: Job, save: () => void, readRotations = fundedJuryRotations) {
+  const bounty = job.agreement.mode === "bounty";
+  let count = job.fundedJuryRotations ?? (bounty ? job.fundedBountyRotations : undefined);
+  const started = job.judgments.some(j => j.replaces || j.inputUpload || j.signed || j.evmTx || j.tx || j.contract || j.result || j.finalJuryIssue);
+  if (job.agreement.version === "genlayer-taskmarket/v2" && !job.decision && !started &&
+      (!job.juryPolicy || (!bounty && count === undefined))) {
+    const cap = await readRotations();
+    if (cap < 0n || cap > targetJuryRotations) throw new Error("Invalid Bradbury rotation cap");
+    count = Number(cap);
+    job.fundedJuryRotations = count;
     job.juryPolicy = "proposal-review/v1";
     save();
   }
-  if (!job.juryPolicy || job.agreement.mode !== "bounty") return 0n;
-  const count = job.fundedBountyRotations;
-  if (count === undefined || !Number.isSafeInteger(count) || count < 0 || count > Number(targetBountyRotations))
-    throw new Review("Missing verified bounty rotation budget");
+  if (!job.juryPolicy || (!bounty && count === undefined)) return 0n;
+  if (count === undefined || !Number.isSafeInteger(count) || count < 0 || count > Number(targetJuryRotations))
+    throw new Review("Missing verified jury rotation budget");
   return BigInt(count);
 }
 export function bindRulingDeployment(j: Judgment) {
   if (j.bradburyPhase !== 3 && (j.signed || j.evmTx || j.tx || j.contract || j.result))
     throw new Review("This ruling originated on an earlier Bradbury deployment and requires its original record");
   if (j.evmTx && !j.signed && !j.tx) throw new Review("Missing journaled deployment envelope or ruling ID");
-  if (!j.signed && !j.evmTx && !j.tx && !j.contract && !j.result) {
+  if (!j.replaces && !j.signed && !j.evmTx && !j.tx && !j.contract && !j.result) {
     j.passageEvidence = true;
     j.compareFixedClaim = true;
   }
   j.bradburyPhase = 3;
+}
+// A replacement is possible only after a public terminal nondecision. Never re-open a
+// successful verdict, a live appeal, a second attempt, or an expired marketplace window.
+export function canReplaceJury(j: Judgment, outcome: string | undefined, deadlineMs: number | undefined) {
+  return !j.replaces && !!j.tx && !!j.evmTx && !j.result && !j.contract && j.bradburyPhase === 3 &&
+    !!deadlineMs && Date.now() < deadlineMs && ["undetermined","leader-timeout","validators-timeout"].includes(outcome ?? "");
+}
+async function originalDeployment(original: NonNullable<Judgment["replaces"]>, expected: string[], payer: Address) {
+  const [receipt,transaction] = await Promise.all([evm.getTransactionReceipt({hash:original.evmTx}), evm.getTransaction({hash:original.evmTx})]);
+  const ids = parseEventLogs({abi:deploymentEvents,logs:receipt.logs.filter(l=>l.address.toLowerCase()===bradburyDeployment.consensus)});
+  if (receipt.status !== "success" || receipt.blockHash !== transaction.blockHash || !ids.length ||
+      ids.some(e=>e.args.txId!==original.tx) || transaction.to?.toLowerCase()!==bradburyDeployment.consensus ||
+      transaction.from.toLowerCase()!==payer.toLowerCase()) throw new Review("Original jury deployment provenance mismatch");
+  const {args:[params]} = decodeFunctionData({abi:juryCall,data:transaction.input});
+  if (params.sender.toLowerCase()!==payer.toLowerCase() || params.recipient!==zeroAddress)
+    throw new Review("Original jury is not an evaluator deployment");
+  return checkedOriginalProgram(params.txCalldata,expected);
+}
+export function checkedOriginalProgram(calldata:Hash, expected:string[]) {
+  const payload = fromRlp(calldata);
+  if (!Array.isArray(payload) || payload.length!==3 || typeof payload[0]!=="string" || typeof payload[1]!=="string" || payload[2]!=="0x00")
+    throw new Review("Expected the original non-leader-only jury program");
+  const data = genAbi.calldata.decode(hexToBytes(payload[1] as Hash));
+  const args = data instanceof Map ? data.get("args") : undefined;
+  if (!Array.isArray(args) || args.length!==4 || !args.every(x=>typeof x==="string"))
+    throw new Review("Original jury inputs are missing");
+  const same = (values:string[]) => values.every((v,i)=>v===args[i]);
+  if (!same(expected) && !same(deploymentInputs(expected)) && !same(stagedDescriptor(expected)))
+    throw new Review("Original jury inputs differ from the committed case");
+  return {code:hexToBytes(payload[0] as Hash), args:args as string[], calldata};
 }
 export async function bradbury(privateKey: Hash) {
   const account = privateKeyToAccount(privateKey);
@@ -218,29 +246,43 @@ export async function bradbury(privateKey: Hash) {
   if (chain !== bradburyDeployment.chainId || (await broadcaster.getBlock({blockNumber:0n})).hash !== bradburyDeployment.genesis)
     throw new Error("Unexpected Bradbury broadcast network");
   return async (job: Job, j: Judgment, save: () => void, deadlineMs?: number) => {
-    const rotations = await pinJuryPolicy(job,save);
+    if (deadlineMs===0 && j.inputUpload) {
+      await stageJuryInputs(inputs(job,j),j,save,0,account,broadcaster,true);
+      return;
+    }
+    const rotations = j.replaces ? BigInt(j.replaces.rotations) : await pinJuryPolicy(job,save);
     bindRulingDeployment(j);
     const args = inputs(job, j);
     if (!j.signed && !j.tx) {
       if (!deadlineMs || Date.now() >= deadlineMs) throw new Error("Bradbury deployment requires an open evaluation window");
       // Stop the SDK after signing. The durable journal is the source for every broadcast.
+      const original = j.replaces ? await originalDeployment(j.replaces,args,account.address) : undefined;
       const journaled = new Error("Deployment journaled");
       const signer: typeof account = {
         ...account,
         async signTransaction(transaction, options) {
           if (!transaction.gas || transaction.gas <= 200_000n) throw new Error("Waiting for a verified Bradbury deployment gas estimate");
           if (Date.now() >= deadlineMs) throw new Error("Evaluation deadline passed before signing");
+          if (original && (!transaction.data || decodeFunctionData({abi:juryCall,data:transaction.data}).args[0].txCalldata !== original.calldata))
+            throw new Review("Replacement must reproduce the exact original program and arguments");
           journalEnvelope(j,await account.signTransaction(transaction,options),save);
           throw journaled;
         },
       };
+      let payload = original?.args ?? deploymentInputs(args);
+      // Reserve ample room under Orbit's transaction gas cap for consensus storage and the jury program.
+      if (!original && (j.inputUpload || payload.reduce((sum,arg)=>sum+Buffer.byteLength(arg),0) > 4000)) {
+        const staged = await stageJuryInputs(args,j,save,deadlineMs,account,broadcaster);
+        if (!staged) return;
+        payload = staged;
+      }
       const fees = await quoteJuryFees(account.address,rotations);
       if (fees.feeValue > juryDepositCeiling(rotations))
         throw new Error("Waiting for a Bradbury deposit quote within the " + formatEther(juryDepositCeiling(rotations)) + " test GEN limit");
       if ((await evm.getBalance({ address: account.address })) <= fees.feeValue)
         throw new Error("Waiting for Bradbury test GEN to cover the deposit and network fee");
       try {
-        await client.deployContract({ account: signer, code:new Uint8Array(code), args:deploymentInputs(args),
+        await client.deployContract({ account: signer, code:original?.code ?? new Uint8Array(code), args:payload,
           fees, consensusMaxRotations:Number(rotations) });
       } catch (error) {
         if (error !== journaled) throw error;
@@ -294,6 +336,16 @@ export async function bradbury(privateKey: Hash) {
     const failure = tx.lifecycle.state === "canceled" ? "Bradbury consensus ended " + tx.statusName
       : tx.lifecycle.outcome !== "accepted" ? "Finalized consensus did not accept the ruling"
       : tx.txExecutionResultName !== "FINISHED_WITH_RETURN" ? "Finalized deployment did not execute successfully" : undefined;
+    if (tx.lifecycle.state === "finalized" && canReplaceJury(j,tx.lifecycle.outcome,deadlineMs)) {
+      const observed = await observeRuling(j.tx,true);
+      if (observed.status !== "Finalized" || !observed.deadline || observed.deadline*1000>Date.now()) return;
+      const rotations = await fundedJuryRotations();
+      if (Date.now() >= deadlineMs!) return;
+      j.replaces = {tx:j.tx,evmTx:j.evmTx!,rotations:Number(rotations)};
+      delete j.tx; delete j.evmTx; delete j.signedAt; delete j.previousEvmTxs; delete j.finalJuryIssue;
+      save();
+      return; // A subsequent worker tick revalidates the market and publishes the original jury link.
+    }
     if (failure) {
       if (!j.entryTx) throw new Review(failure);
       // A terminal jury cannot score this entry. Finish observing the other entries before

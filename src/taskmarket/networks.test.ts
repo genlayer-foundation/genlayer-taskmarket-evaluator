@@ -50,10 +50,16 @@ describe("Bradbury rulings for Tempo mainnet", () => {
     delete fresh.decision;
     fresh.judgments = [{milestone:fresh.agreement.milestones[0].id}];
     const save = vi.fn();
-    expect(await pinJuryPolicy(fresh,save)).toBe(0n);
+    expect(await pinJuryPolicy(fresh,save,async () => 5n)).toBe(5n);
     expect(JSON.parse(inputs(fresh,fresh.judgments[0])[3]).comparison_policy).toBe("proposal-review/v1");
-    expect(await pinJuryPolicy(fresh,save)).toBe(0n);
+    expect(await pinJuryPolicy(fresh,save,async () => 5n)).toBe(5n);
     expect(save).toHaveBeenCalledTimes(1);
+    const previouslyQueued = {...fresh, fundedJuryRotations:undefined};
+    expect(await pinJuryPolicy(previouslyQueued,save,async () => 10n)).toBe(10n);
+    const alreadySigned = {...fresh, fundedJuryRotations:undefined, judgments:[{milestone:"old",tx:zeroHash}]};
+    expect(await pinJuryPolicy(alreadySigned,save)).toBe(0n);
+    const oldBounty = {...alreadySigned, agreement:{...fresh.agreement,mode:"bounty"}, fundedBountyRotations:5};
+    expect(await pinJuryPolicy(oldBounty,save)).toBe(5n);
     const bounty = {...fresh,juryPolicy:undefined,agreement:{...fresh.agreement,mode:"bounty"}};
     const limit = vi.fn().mockResolvedValueOnce(5n).mockResolvedValue(10n);
     expect(await pinJuryPolicy(bounty,save,limit)).toBe(5n);
