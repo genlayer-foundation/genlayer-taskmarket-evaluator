@@ -1,7 +1,7 @@
 import {postedTerms} from "./postedTerms.js";
 import {sameProject,verifyPublicProject} from "./projects.js";
 import { zeroHash, zeroAddress, type Address } from "viem";
-import { claimMode, bountyMode, address, commitment, digest, decide, entryEvidence, Review, type Job, type Judgment } from "./model.js";
+import { claimMode, bountyMode, address, commitment, digest, decide, entryEvidence, finalWithoutScore, incompleteRanking, Review, type Job, type Judgment } from "./model.js";
 import type { MarketState } from "./tempo.js";
 import * as tempo from "./tempo.js";
 import * as evidence from "./evidence.js";
@@ -28,7 +28,6 @@ export type Ports = {
   claimSubmission?: typeof evidence.currentClaimSubmission;
 };
 const unsupportedTerms = "Onchain task, evaluator, fee, stake, hooks or reward differs from pilot terms";
-const finalWithoutScore = new Set(["Finalized consensus did not accept the ruling", "Finalized deployment did not execute successfully"]);
 const nextPaymentCheck = new Map<string, number>();
 const nextBountyObservation = new Map<string, number>();
 
@@ -168,11 +167,16 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
   const retryClaimMedia = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode !== "bounty" &&
     job.message === "Unsupported submission media type" && !job.claimSourceMediaRechecked;
   const unscored = (j:Judgment) => j.bradburyPhase===3 && !!j.tx && !!j.evmTx && !j.result && !j.contract && !j.replaces;
-  const retryUnscored = job.phase==="review" && !!job.evidence && !job.scenario && !job.decision && !job.evaluateTx &&
-    !job.finalizeTx && !job.settlement && !job.requesterResolution && !job.nativeDispute && !job.marketAppeal &&
-    (finalWithoutScore.has(job.message ?? "") || job.message==="A bounty jury ended without a verified score. The court cannot rank every eligible entry.") &&
+  const unresolvedReview = job.phase==="review" && !!job.evidence && !job.scenario && !job.decision && !job.evaluateTx &&
+    !job.finalizeTx && !job.settlement && !job.requesterResolution && !job.nativeDispute && !job.marketAppeal;
+  const retryUnscored = unresolvedReview &&
+    (finalWithoutScore.has(job.message ?? "") || job.message===incompleteRanking) &&
     job.judgments.some(j=>unscored(j) && (!job.bountyEntries || finalWithoutScore.has(j.finalJuryIssue ?? "")));
-  const held = job.phase === "review" && !retryBountyEligibility && !retryClaimMedia && !retryUnscored;
+  const firstMissing = job.judgments.findIndex(j => !!j.finalJuryIssue);
+  const reconsiderRanking = unresolvedReview && job.message === incompleteRanking && job.agreement.mode === "bounty" &&
+    firstMissing > 0 && job.judgments.slice(0, firstMissing).some(j => j.result?.success && j.result.score === 100) &&
+    job.judgments.every(j => j.entryIssue || j.result || (j.finalJuryIssue && j.replaces));
+  const held = job.phase === "review" && !retryBountyEligibility && !retryClaimMedia && !retryUnscored && !reconsiderRanking;
   const checkHeldVerdict=!!(held && job.decision && job.evidence && job.evaluateTx);
   if (held && !beforeEvaluation && !checkHeldVerdict) return;
   const save = () => {
@@ -188,6 +192,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     }
     const s = await p.state(job.id);
     if (s.task.id === zeroHash) return;
+    if (reconsiderRanking && s.verdict.issued) return;
     // Closing an unsubmitted task releases escrow. Its remaining reward can legitimately be zero.
     if ((job.phase === "tracked" || held) && beforeEvaluation && s.task.id === job.id &&
         s.task.mode === (job.agreement.mode === "bounty" ? bountyMode : claimMode) && s.config.evaluator.toLowerCase() === p.wallet &&
@@ -382,7 +387,8 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     else job.evaluateTx = await p.relay(job, "evaluate");
     save();
   } catch (err) {
-    if (held) return; // A failed status lookup leaves the original review reason intact.
+    if (held || (job.phase === "review" && (reconsiderRanking || retryUnscored) && !(err instanceof Review)))
+      return; // Keep a recoverable hold eligible after a transient chain or index lookup failure.
     if (err instanceof Review && !job.nativeDispute) job.phase = "review";
     const message =
       err instanceof Error && "shortMessage" in err && typeof err.shortMessage === "string"

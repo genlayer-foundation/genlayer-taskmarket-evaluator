@@ -106,6 +106,21 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertEqual(feed["closed"][0]["phase"],"window_closed")
         self.assertFalse(feed["inProgress"] or feed["evaluations"])
 
+    def test_proven_winner_is_published_with_the_unscored_replacement(self):
+        self.job["agreement"]["mode"] = "bounty"
+        winner = self.job["judgments"][0]
+        winner["entryTx"] = "0x" + "1"*64
+        winner["result"]["score"] = 100
+        self.job["judgments"] = [winner, {"milestone":"Entry 2", "entryTx":"0x"+"2"*64, "tx":"0x"+"3"*64,
+            "replaces":{"tx":"0x"+"4"*64}, "finalJuryIssue":"Finalized consensus did not accept the ruling"}]
+        self.job["decision"].update(winningEntry=winner["entryTx"], rankingProof="perfect-tiebreak")
+        self.save("settled", self.job)
+        row, = host.receipt_feed(self.db)["evaluations"]
+        self.assertEqual(row["rankingProof"], "perfect-tiebreak")
+        self.assertTrue(row["rulings"][1]["unscored"])
+        self.assertNotIn("score", row["rulings"][1])
+        self.assertNotIn("result", row["rulings"][1])
+
     def test_ineligible_bounty_entries_have_public_reasons_without_fabricated_rulings(self):
         self.job["agreement"]["mode"] = "bounty"
         entry = {"milestone":"Entry 1", "entryTx":"0x"+"1"*64, "entryIssue":"Entry contains an unsupported file type."}

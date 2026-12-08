@@ -221,6 +221,51 @@ describe("Taskmarket worker", () => {
     expect(h.get().judgments[1]).toEqual(active.judgments[1]);
     expect(h.counts().writes).toBe(0);
   });
+  it("recovers a held prize only when even a perfect missing score loses the posted tie-break", async () => {
+    const h = harness(), job = h.get();
+    job.agreement.mode = "bounty"; db.save(job);
+    Object.assign(h.s.task,{mode:bountyMode,status:0,expiryTime:1n,worker:zeroAddress,deliverable:zeroHash});
+    h.s.now = 2000; h.s.contest = {count:2n,deadline:200000,block:50n};
+    const first = await h.p.collect(job,{requester:h.s.task.requester,worker:fixtureAddress("5"),
+      evaluator:h.p.wallet,deliverable:digest("one")},async () => 1n);
+    const second = {...first,worker:fixtureAddress("6"),submitTx:digest("two"),submitBlock:"2"};
+    h.p.collectBounty = vi.fn().mockResolvedValue([first,second]);
+    await h.tick();
+    const held = h.get(), [winner,missing] = held.judgments;
+    await h.p.judge(held,winner,()=>{});
+    await h.p.judge(held,winner,()=>{});
+    winner.result!.score = 100;
+    Object.assign(missing,{bradburyPhase:3,tx:digest("replacement"),evmTx:digest("deployment"),
+      replaces:{tx:digest("original"),evmTx:digest("original deployment"),rotations:5},
+      finalJuryIssue:"Finalized consensus did not accept the ruling"});
+    held.phase = "review"; held.message = "A bounty jury ended without a verified score. The court cannot rank every eligible entry.";
+    const copy = () => structuredClone(held);
+    const lower = copy(); lower.judgments[0].result!.score = 99;
+    expect(() => decide(lower)).toThrow(/cannot rank/);
+    const earlier = copy(); earlier.bountyEntries![1].submitBlock = "0";
+    expect(() => decide(earlier)).toThrow(/cannot rank/);
+    const sameBlock = copy(); sameBlock.bountyEntries![1].submitBlock = first.submitBlock;
+    for (const wins of [false,true]) {
+      const tx = (wins ? "0x"+"f".repeat(64) : zeroHash) as typeof first.submitTx;
+      sameBlock.bountyEntries![1].submitTx = tx; sameBlock.judgments[1].entryTx = tx;
+      if (wins) expect(decide(sameBlock).winningEntry).toBe(first.submitTx);
+      else expect(() => decide(sameBlock)).toThrow(/cannot rank/);
+    }
+    const active = copy(); delete active.judgments[1].replaces;
+    expect(() => decide(active)).toThrow(/cannot rank/);
+    const expired = copy(); db.save(expired); h.s.now = 200001; await h.tick();
+    expect(h.get().phase).toBe("window_closed"); expect(h.counts().writes).toBe(0);
+    db.save(held); h.s.now = 3000;
+    vi.spyOn(h.p,"state").mockRejectedValueOnce(new Error("RPC unavailable"));
+    await h.tick(); expect(h.get().message).toBe(held.message);
+    await h.tick();
+    expect(h.get().decision).toMatchObject({worker:first.worker, winningEntry:first.submitTx, rankingProof:"perfect-tiebreak"});
+    expect(h.get().judgments[1].result).toBeUndefined();
+    db.close(); db = new Journal(join(dir,"journal"));
+    await h.tick(); expect(h.counts().writes).toBe(1);
+    h.s.now = 300000; await h.tick(); await h.tick();
+    expect(h.get().phase).toBe("settled");
+  });
   it("rechecks an existing unsupported claim attachment once and preserves existing rulings", async () => {
     const h = harness();
     const job = h.get();

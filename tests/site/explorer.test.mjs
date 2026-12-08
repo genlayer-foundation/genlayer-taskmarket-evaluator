@@ -19,14 +19,17 @@ it("links each completed, legacy, live and bounty card to exactly one network-sp
   const active={id:hash("5"),venue:"taskmarket",network:"tempo-testnet",brief:"Open",rulings:[{milestone:"Work",rubric:"Rubric",priceUnits:"10"}],
     updatedAt:stamp,rewardUnits:"10",phase:"tracked"};
   const bounty={...active,id:hash("6"),mode:"bounty"};
-  const feed={version:1,evaluations:[legacy,mainnet],inProgress:[active,bounty]};
+  const resolved={...mainnet,id:hash("7"),mode:"bounty",rankingProof:"perfect-tiebreak",winningEntry:hash("8"),
+    rulings:[{...ruling,entryTx:hash("8"),score:100},{milestone:"Entry 2",rubric:"Read the guide",priceUnits:"10",
+      entryTx:hash("a"),tx:hash("9"),unscored:true}]};
+  const feed={version:1,evaluations:[legacy,mainnet,resolved],inProgress:[active,bounty]};
   const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
   vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
   vi.stubGlobal("location",{search:""});
   vi.stubGlobal("setInterval",vi.fn());
   vi.stubGlobal("fetch",async url=>url==="/completed.json" ? {ok:true,json:async()=>feed} : {ok:false});
   await import("../../site/assets/explorer.mjs");
-  await vi.waitFor(()=>expect(roots.get("#records").children).toHaveLength(4));
+  await vi.waitFor(()=>expect(roots.get("#records").children).toHaveLength(5));
   for (const card of roots.get("#records").children) {
     const [network,id]=card.dataset.key.split("/");
     const links=card.querySelectorAll("a").filter(a=>a.href.startsWith("/case?"));

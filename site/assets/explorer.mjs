@@ -76,6 +76,9 @@ function validRecord(row, group) {
     if (m.webDomains !== undefined && !(Array.isArray(m.webDomains) && m.webDomains.every(h => typeof h === "string"))) return false;
     if (m.entryIssue !== undefined) return row.mode === "bounty" && transaction.test(m.entryTx) &&
       !m.tx && !m.result && typeof m.entryIssue === "string";
+    if (m.unscored === true) return row.mode === "bounty" && row.rankingProof === "perfect-tiebreak" &&
+      row.verdict === "approve" && transaction.test(row.winningEntry) && transaction.test(m.entryTx) &&
+      transaction.test(m.tx) && m.score === undefined && m.result === undefined;
     if ((active || group === "closed" || row.settledBy === "taskmarket") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
     return transaction.test(m.tx) && typeof m.reason === "string" && ["approve","reject","needs_review","error"].includes(m.result);
   });
@@ -92,6 +95,7 @@ function milestones(row, snapshot) {
     const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase,
       status: row.settledBy === "taskmarket" ? "No verified jury decision" : r.tx ? "Pending" : waiting};
     if (r.entryIssue) return {...base, status:"Ineligible entry", entryIssue:r.entryIssue};
+    if (r.unscored) return {...base, status:"Finalized"};
     if (r.result) return {...base, status: "Finalized", result: {verdict: r.result, reasoning: r.reason}};
     const m = snapshot?.milestones.find(item => item.milestone === r.milestone);
     if (!m || !transaction.test(m.tx) || (r.tx && m.tx !== r.tx)) return base;
@@ -123,6 +127,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   }
   if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));
   if (row.winner) card.append(element("p", "Winning worker · " + row.winner));
+  if (row.rankingProof === "perfect-tiebreak") card.append(element("p", "The winner earned 100/100 and submitted before every entry whose jury closed without a score."));
   if (row.bountyDeadline) card.append(element("p", "Taskmarket evaluator deadline · " + new Date(row.bountyDeadline).toUTCString()));
   if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));
   const reasoning = element("div", undefined, "reasons");

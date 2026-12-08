@@ -302,6 +302,8 @@ def receipt_feed(database, chain=42431):
             if decision.get("verdict") == "approve":
                 row["winner"] = decision["worker"]
                 row["winningEntry"] = decision["winningEntry"]
+                if decision.get("rankingProof") == "perfect-tiebreak":
+                    row["rankingProof"] = "perfect-tiebreak"
             if judgments:
                 prize = next(iter(milestones.values()))
                 milestones = {j["milestone"]: prize for j in judgments}
@@ -314,6 +316,8 @@ def receipt_feed(database, chain=42431):
                     ruling["entryIssue"] = j["entryIssue"]
                 if j.get("result"):
                     ruling["score"] = j["result"]["score"]
+                elif row.get("rankingProof") == "perfect-tiebreak" and j.get("finalJuryIssue") and j.get("replaces") and j.get("tx"):
+                    ruling["unscored"] = True
             if terms.get("webDomains"):
                 ruling["webDomains"] = terms["webDomains"]
             if j.get("tx"):
@@ -333,7 +337,7 @@ def receipt_feed(database, chain=42431):
             evaluations.append(dict(row, completedAt=job["completedAt"], verdict=verdict,
                                     settledBy="taskmarket", settlementKind=receipt["kind"],
                                     amountUnits=receipt["units"], settlementTx=receipt["tx"]))
-        elif not row["rulings"] or not all("result" in ruling or "entryIssue" in ruling for ruling in row["rulings"]):
+        elif not row["rulings"] or not all("result" in ruling or "entryIssue" in ruling or ruling.get("unscored") for ruling in row["rulings"]):
             in_progress.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
         elif job["phase"] == "settled" and job.get("requesterResolution"):
             receipt = job["requesterResolution"]

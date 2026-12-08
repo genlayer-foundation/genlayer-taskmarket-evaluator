@@ -11,6 +11,7 @@ import {
   hash,
   Review,
   bountyEntryIssues,
+  compareSubmissions,
   type BountyEntryIssue,
   type Evidence,
   type Job,
@@ -188,8 +189,7 @@ export async function collectBounty(job: Job, requester: Source["requester"], ev
     const block = await verify(row.submitTxHash,row.workerAddress,row.deliverableHash);
     entries.push(await readSubmission(job,t,row,{worker:row.workerAddress,requester,evaluator,deliverable:row.deliverableHash},block));
   }
-  return entries.sort((a,b) => a.submitBlock === b.submitBlock ? a.submitTx.localeCompare(b.submitTx) :
-    BigInt(a.submitBlock) < BigInt(b.submitBlock) ? -1 : 1);
+  return entries.sort(compareSubmissions);
 }
 async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTask>>, sub: z.infer<typeof subSchema>, source: Source, block: bigint): Promise<Evidence & {entryIssue?: BountyEntryIssue}> {
   const raw = await bytes(endpoint(job.id + "/submissions/" + sub.id + "/manifest"), 32000);

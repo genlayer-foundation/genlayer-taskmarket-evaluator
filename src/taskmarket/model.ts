@@ -147,6 +147,7 @@ export type Decision = {
   worker: Address;
   evidenceHash: Hash;
   winningEntry?: Hash;
+  rankingProof?: "perfect-tiebreak";
 };
 export type ProjectBinding = {
   id: string; owner: Address; operator: Address; creator: Address; pool: Address; fundingTx: Hash;
@@ -213,6 +214,12 @@ export type Job = {
   verdictCursor?: string;
 };
 export class Review extends Error {}
+export const finalWithoutScore = new Set(["Finalized consensus did not accept the ruling", "Finalized deployment did not execute successfully"]);
+export const incompleteRanking = "A bounty jury ended without a verified score. The court cannot rank every eligible entry.";
+export function compareSubmissions(a: Evidence, b: Evidence) {
+  const first = BigInt(a.submitBlock), second = BigInt(b.submitBlock);
+  return first === second ? a.submitTx.localeCompare(b.submitTx) : first < second ? -1 : 1;
+}
 export function entryEvidence(job: Job, j: Judgment) {
   const e = j.entryTx ? job.bountyEntries?.find(entry => entry.submitTx === j.entryTx) : job.evidence;
   if (!e) throw new Review("Missing evidence for this jury ruling");
@@ -227,12 +234,21 @@ export function decide(job: Job): Decision {
   const prize = job.agreement.milestones[0];
   const decisions: Decision[] = [];
   const exclusions = [];
+  const unscored = [];
   let best: Decision | undefined;
   let winningEntry: Hash | undefined;
   for (const [i,e] of entries.entries()) {
     const j = job.judgments[i];
     if (j.entryTx !== e.submitTx) throw new Review("Bounty ruling belongs to a different entry");
-    if (j.finalJuryIssue) throw new Review("A bounty jury ended without a verified score. The court cannot rank every eligible entry.");
+    if (j.finalJuryIssue) {
+      // Only a terminal replacement can take this path. Its entry retains its full
+      // possible score for the tie-break proof and is never marked as a rejection.
+      if (!finalWithoutScore.has(j.finalJuryIssue) || !j.tx || !j.evmTx || !j.replaces ||
+          j.replaces.tx === j.tx || j.bradburyPhase !== 3 || j.entryIssue || j.result || j.contract || j.signed || j.inputUpload)
+        throw new Review(incompleteRanking);
+      unscored.push({entryTx:e.submitTx, submitBlock:e.submitBlock, originalJury:j.replaces.tx, jury:j.tx, reason:j.finalJuryIssue});
+      continue;
+    }
     if (j.entryIssue) {
       if (!Object.values(bountyEntryIssues).includes(j.entryIssue) || e.files.length || j.tx || j.result || j.signed || j.evmTx || j.contract)
         throw new Review("Inconsistent bounty entry exclusion");
@@ -246,6 +262,16 @@ export function decide(job: Job): Decision {
       best = decision;
       winningEntry = e.submitTx;
     }
+  }
+  if (unscored.length) {
+    const winner = entries.find(e => e.submitTx === winningEntry);
+    if (!winner || best?.verdict !== "approve" || best.score !== 1000 ||
+        entries.some((entry, index) => index > 0 && compareSubmissions(entries[index-1], entry) >= 0) ||
+        entries.some((entry, index) => job.judgments[index].finalJuryIssue && compareSubmissions(entry, winner) <= 0))
+      throw new Review(incompleteRanking);
+    const evidenceHash = commitment({policy:"highest-passing-score/perfect-tiebreak-v1", agreement:job.agreement,
+      decisions, exclusions, unscored, winningEntry, winningBlock:winner.submitBlock});
+    return {...best, winningEntry, evidenceHash, rankingProof:"perfect-tiebreak"};
   }
   // Keep the commitment of previously enrolled, fully judged bounties byte-for-byte identical.
   const evidenceHash = exclusions.length
