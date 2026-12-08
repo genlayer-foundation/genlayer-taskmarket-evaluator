@@ -52,12 +52,15 @@ describe("Bradbury rulings for Tempo mainnet", () => {
     fresh.judgments = [{milestone:fresh.agreement.milestones[0].id}];
     const save = vi.fn();
     expect(await pinJuryPolicy(fresh,save,async () => 5n)).toBe(5n);
-    expect(JSON.parse(inputs(fresh,fresh.judgments[0])[3]).comparison_policy).toBe("proposal-review/v2");
+    expect(JSON.parse(inputs(fresh,fresh.judgments[0])[3]).comparison_policy).toBe("proposal-review/v3");
     expect(await pinJuryPolicy(fresh,save,async () => 5n)).toBe(5n);
     expect(save).toHaveBeenCalledTimes(1);
     const previouslyQueued = {...fresh, juryPolicy:"proposal-review/v1" as const, fundedJuryRotations:undefined};
     expect(await pinJuryPolicy(previouslyQueued,save,async () => 10n)).toBe(10n);
     expect(previouslyQueued.juryPolicy).toBe("proposal-review/v1");
+    const pinnedScorecard = {...fresh, juryPolicy:"proposal-review/v2" as const};
+    expect(await pinJuryPolicy(pinnedScorecard,save,async () => { throw new Error("Unexpected rotation update"); })).toBe(5n);
+    expect(JSON.parse(inputs(pinnedScorecard,pinnedScorecard.judgments[0])[3]).comparison_policy).toBe("proposal-review/v2");
     const alreadySigned = {...fresh, fundedJuryRotations:undefined, judgments:[{milestone:"old",tx:zeroHash}]};
     expect(await pinJuryPolicy(alreadySigned,save)).toBe(0n);
     const oldBounty = {...alreadySigned, agreement:{...fresh.agreement,mode:"bounty"}, fundedBountyRotations:5};

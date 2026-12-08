@@ -27,6 +27,12 @@ import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryR
 const contracts = new URL("../../contracts/", import.meta.url.replace("/dist/src/", "/src/"));
 export const code = readFileSync(fileURLToPath(new URL("acp_evaluator.py", contracts)));
 const scorecardCode = readFileSync(fileURLToPath(new URL("taskmarket_scorecard.py", contracts)));
+const scorecardPolicy = readFileSync(fileURLToPath(new URL("scorecard-policy.json", contracts)), "utf8");
+const juryPrograms = {
+  "proposal-review/v1": code,
+  "proposal-review/v2": readFileSync(fileURLToPath(new URL("legacy/taskmarket_scorecard_v2.py", contracts))),
+  "proposal-review/v3": scorecardCode,
+} satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
 const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",
   "event NewTransaction(bytes32 indexed txId,address indexed recipient,address indexed activator)",
@@ -41,6 +47,7 @@ export function inputs(job: Job, j: Judgment) {
     tempoChainId: e.chainId,
     diamond: e.diamond,
     worker: e.worker,
+    ...(job.juryPolicy === "proposal-review/v3" && {scorecard_policy:scorecardPolicy}),
     ...(j.passageEvidence && e.publicFiles && {verifiedPublicFiles:e.publicFiles}),
     ...(j.passageEvidence && e.posting && {taskPostedAtUTC:e.posting.at, taskCreationTx:e.posting.tx}),
     ...(j.taskExpiresAtUTC && {taskExpiresAtUTC:j.taskExpiresAtUTC}),
@@ -53,7 +60,7 @@ export function inputs(job: Job, j: Judgment) {
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
     ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
-    ...(job.juryPolicy === "proposal-review/v2" && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
+    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3") && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
     ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
       && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
@@ -204,7 +211,7 @@ export async function pinJuryPolicy(job: Job, save: () => void, readRotations = 
     if (cap < 0n || cap > targetJuryRotations) throw new Error("Invalid Bradbury rotation cap");
     count = Number(cap);
     job.fundedJuryRotations = count;
-    job.juryPolicy ??= mainnet ? "proposal-review/v1" : "proposal-review/v2";
+    job.juryPolicy ??= mainnet ? "proposal-review/v1" : "proposal-review/v3";
     save();
   }
   if (!job.juryPolicy || (!bounty && count === undefined)) return 0n;
@@ -288,8 +295,11 @@ export async function bradbury(privateKey: Hash) {
         },
       };
       let payload = original?.args ?? deploymentInputs(args);
-      // Reserve ample room under Orbit's transaction gas cap for consensus storage and the jury program.
-      if (!original && (j.inputUpload || payload.reduce((sum,arg)=>sum+Buffer.byteLength(arg),0) > 4000)) {
+      // The larger scorecard plus even a small inline brief can exceed Orbit's
+      // deployment gas limit. Staging binds the same four arguments by hash.
+      const stage = job.juryPolicy === "proposal-review/v3" || j.inputUpload ||
+        payload.reduce((sum,arg) => sum + Buffer.byteLength(arg), 0) > 4000;
+      if (!original && stage) {
         const staged = await stageJuryInputs(args,j,save,deadlineMs,account,broadcaster);
         if (!staged) return;
         payload = staged;
@@ -300,7 +310,7 @@ export async function bradbury(privateKey: Hash) {
       if ((await evm.getBalance({ address: account.address })) <= fees.feeValue)
         throw new Error("Waiting for Bradbury test GEN to cover the deposit and network fee");
       try {
-        const program = job.juryPolicy === "proposal-review/v2" ? scorecardCode : code;
+        const program = job.juryPolicy ? juryPrograms[job.juryPolicy] : code;
         await client.deployContract({ account: signer, code:original?.code ?? new Uint8Array(program), args:payload,
           fees, consensusMaxRotations:Number(rotations) });
       } catch (error) {

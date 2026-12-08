@@ -34,7 +34,11 @@ form.addEventListener("submit", async event => {
       const units = BigInt(m.awardUnits);
       const fraction = (units % 1000000n).toString().padStart(6,"0").replace(/0+$/,"");
       const amount = (units / 1000000n).toString() + (fraction ? "." + fraction : "");
-      list.append(node("li", amount + " " + token + " · " + m.rubric));
+      const item = node("li", amount + " " + token + " · " + m.rubric);
+      item.append(node("p", m.webDomains?.length
+        ? "The jury can open up to three cited pages from " + m.webDomains.join(", ") + "."
+        : "The jury will use the submitted files and Taskmarket records. If payment depends on a live event, add a Web evidence: line naming the official domains before funding."));
+      list.append(item);
     }
     result.replaceChildren(node("h2", "Eligible posting terms"), list,
       node("p", values.has("project")
