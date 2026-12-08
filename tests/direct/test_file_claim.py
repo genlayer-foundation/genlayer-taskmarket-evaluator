@@ -26,8 +26,11 @@ def test_unsupported_perfect_proposal_cannot_certify_live_status(direct_vm, dire
     assert (result["success"], result["verdict"]) == (False, "error")
     assert "Both programs are open today." in result["reasoning"]
     direct_vm.clear_mocks()
-    direct_vm.mock_llm("Vote on the stated limitation", model_reply({"fair":True}))
+    direct_vm.mock_llm(r'(?s)^Review one unresolved payment condition(?:(?!"availability"|"scorecard").)*$', model_reply({"fair":"FAIR."}))
     assert direct_vm.run_validator()
+    direct_vm.clear_mocks()
+    direct_vm.mock_llm("Review one unresolved payment condition", model_reply({"fair":"UNFAIR."}))
+    assert not direct_vm.run_validator()
     original = {"verdict":"approve", "score":100, "confidence":95, "reasoning":"All conditions are satisfied.",
                 "scorecard":{"grade":"complete","requirements":[finding("A1"), finding("A2"), finding("A3")]}}
     assert not direct_vm.run_validator(leader_result=original)
