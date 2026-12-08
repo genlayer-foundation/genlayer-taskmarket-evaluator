@@ -183,8 +183,9 @@ async function connect() {
   const manager = await evm.readContract({ address: bradburyDeployment.consensus,
     abi: parseAbi(["function addressManager() view returns (address)"]), functionName: "addressManager" });
   if (address.parse(manager) !== bradburyDeployment.manager) throw new Error("Unexpected Bradbury Phase 3 address manager");
-  const schema = await client.getContractSchemaForCode(mainnet ? code : scorecardCode);
-  if (!["get_input", "get_result", "get_web_evidence"].every(method => schema.methods?.[method]?.readonly))
+  const programs = mainnet ? [code, scorecardCode] : [scorecardCode];
+  const schemas = await Promise.all(programs.map(program => client.getContractSchemaForCode(program)));
+  if (!schemas.every(schema => ["get_input", "get_result", "get_web_evidence"].every(method => schema.methods?.[method]?.readonly)))
     throw new Error("Phase 3 node could not verify the evaluator views");
   return client;
 }
@@ -211,7 +212,7 @@ export async function pinJuryPolicy(job: Job, save: () => void, readRotations = 
     if (cap < 0n || cap > targetJuryRotations) throw new Error("Invalid Bradbury rotation cap");
     count = Number(cap);
     job.fundedJuryRotations = count;
-    job.juryPolicy ??= mainnet ? "proposal-review/v1" : "proposal-review/v3";
+    job.juryPolicy ??= mainnet && bounty ? "proposal-review/v1" : "proposal-review/v3";
     save();
   }
   if (!job.juryPolicy || (!bounty && count === undefined)) return 0n;

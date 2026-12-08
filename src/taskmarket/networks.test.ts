@@ -79,7 +79,7 @@ describe("Bradbury rulings for Tempo mainnet", () => {
       expect(JSON.parse(inputs(old,old.judgments[1])[3]).comparison_policy).toBeUndefined();
     }
   });
-  it("keeps the existing jury policy for a new job backed by mainnet escrow", async () => {
+  it("uses the verified scorecard for new mainnet claims and preserves the mainnet bounty policy", async () => {
     vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-mainnet");
     const {pinJuryPolicy} = await import("./bradbury.js");
     const job = fixture("settled-pilot");
@@ -87,7 +87,10 @@ describe("Bradbury rulings for Tempo mainnet", () => {
     delete job.decision;
     job.judgments = [{milestone:job.agreement.milestones[0].id}];
     await pinJuryPolicy(job, vi.fn(), async () => 5n);
-    expect(job.juryPolicy).toBe("proposal-review/v1");
+    expect(job.juryPolicy).toBe("proposal-review/v3");
+    const bounty = {...job, juryPolicy:undefined, agreement:{...job.agreement, mode:"bounty"}};
+    await pinJuryPolicy(bounty, vi.fn(), async () => 5n);
+    expect(bounty.juryPolicy).toBe("proposal-review/v1");
   });
   it("requires explicit payment and ruling networks and a zero evaluator fee", async () => {
     vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-mainnet");
