@@ -40,8 +40,9 @@ function render(data) {
     if (validId(m.entryTx)) {
       card.append(link(m.entryTx === data.bounty?.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry",
         (network === "tempo-mainnet" ? "https://explore.tempo.xyz/tx/" : "https://explore.testnet.tempo.xyz/tx/") + m.entryTx));
-      if (Number.isInteger(m.score)) card.append(el("p","Final jury score · " + m.score + "/100"));
     }
+    if (m.status === "Finalized" && ["approve","reject"].includes(m.result?.verdict) && Number.isInteger(m.score))
+      card.append(el("p","Final jury score · " + m.score + "/100"));
     if (m.result && (m.status === "Finalized" || (m.status === "Accepted" && m.decision)))
       card.append(el("h3","Jury reasoning"),el("p",m.result.reasoning));
     if (validId(m.tx)) {

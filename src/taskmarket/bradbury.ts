@@ -33,6 +33,7 @@ const juryPrograms = {
   "proposal-review/v1": code,
   "proposal-review/v2": readFileSync(fileURLToPath(new URL("legacy/taskmarket_scorecard_v2.py", contracts))),
   "proposal-review/v3": scorecardCode,
+  "proposal-review/v4": readFileSync(fileURLToPath(new URL("taskmarket_file_claim.py", contracts))),
   "document-ranking/v1": documentRankingCode,
 } satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
 const deploymentEvents = parseAbi([
@@ -49,7 +50,7 @@ export function inputs(job: Job, j: Judgment) {
     tempoChainId: e.chainId,
     diamond: e.diamond,
     worker: e.worker,
-    ...(job.juryPolicy === "proposal-review/v3" && {scorecard_policy:scorecardPolicy}),
+    ...((job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4") && {scorecard_policy:scorecardPolicy}),
     ...(j.passageEvidence && e.publicFiles && {verifiedPublicFiles:e.publicFiles}),
     ...(j.passageEvidence && e.posting && {taskPostedAtUTC:e.posting.at, taskCreationTx:e.posting.tx}),
     ...(j.taskExpiresAtUTC && {taskExpiresAtUTC:j.taskExpiresAtUTC}),
@@ -62,7 +63,7 @@ export function inputs(job: Job, j: Judgment) {
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
     ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
-    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3") && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
+    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4") && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
     ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
       && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
@@ -236,8 +237,9 @@ export async function bradburyPreflight(wallet?: Address) {
 }
 
 function newJuryPolicy(agreement: Job["agreement"]): NonNullable<Job["juryPolicy"]> {
-  if (agreement.mode !== "bounty") return "proposal-review/v3";
-  const fallback = mainnet ? "proposal-review/v1" : "proposal-review/v3";
+  const bounty = agreement.mode === "bounty";
+  if (!bounty && agreement.milestones.length !== 1) return "proposal-review/v3";
+  const fallback = bounty && mainnet ? "proposal-review/v1" : "proposal-review/v3";
   if (agreement.milestones.some(m => m.webDomains)) return fallback;
   // A wrapped or nested checklist needs the full brief, just as in the document jury.
   const header = /^\s*(?:#{1,6}\s*)?acceptance criteria\s*:?[^\S\n]*$/im.exec(agreement.brief);
@@ -248,7 +250,8 @@ function newJuryPolicy(agreement: Job["agreement"]): NonNullable<Job["juryPolicy
     const match = /^\s*(\d+)[.)]\s+\S.*$/.exec(row);
     return match && Number(match[1]) === i + 1;
   });
-  return numbered ? "document-ranking/v1" : fallback;
+  if (!numbered) return fallback;
+  return bounty ? "document-ranking/v1" : "proposal-review/v4";
 }
 
 // Claims created before rotation funding can have proposal review pinned but no signed jury yet.
@@ -350,7 +353,7 @@ export async function bradbury(privateKey: Hash) {
       let payload = original?.args ?? deploymentInputs(args);
       // The larger scorecard plus even a small inline brief can exceed Orbit's
       // deployment gas limit. Staging binds the same four arguments by hash.
-      const stage = job.juryPolicy === "proposal-review/v3" || j.inputUpload ||
+      const stage = job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
         payload.reduce((sum,arg) => sum + Buffer.byteLength(arg), 0) > 4000;
       if (!original && stage) {
         const staged = await stageJuryInputs(args,j,save,deadlineMs,account,broadcaster);

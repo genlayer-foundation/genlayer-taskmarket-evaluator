@@ -95,6 +95,29 @@ describe("participant appeal notices", () => {
       expect(update.mock.calls[1][0].id).not.toBe(first);
     } finally {db.close();rmSync(root,{recursive:true,force:true});}
   });
+  it("publishes a file-evidence limitation without a failing score", async () => {
+    const folder = mkdtempSync(join(tmpdir(),"court-file-claim-")), db = new Journal(join(folder,"journal"));
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      const j = job.judgments[0];
+      job.juryPolicy = "proposal-review/v4";
+      job.phase = "evaluating";
+      delete job.decision;
+      j.bradburyPhase = 3;
+      j.result = {...j.result!, score:0, success:false, verdict:"error",
+        reasoning:"The agreed files cannot establish: All programs were open on delivery."};
+      const io = {base:"https://court.example", now:Date.now, publish:vi.fn(async (_record:LiveCase) => {}),
+        send:vi.fn(), id:vi.fn(), reasons:vi.fn(), observe:vi.fn(async () => ({status:"Finalized"}))};
+      const cases = new CaseNotices(db,io);
+      await cases.update(job);
+      job.phase = "review";
+      await cases.update(job);
+      await cases.drain();
+      const record = io.publish.mock.lastCall![0].milestones[0];
+      expect(record).toMatchObject({evidenceLimited:true, result:{verdict:"error"}});
+      expect(record.score).toBeUndefined();
+    } finally {db.close(); rmSync(folder,{recursive:true,force:true});}
+  });
   it("backfills Phase 3 jury history for settled jobs without sending old notices after restart", async () => {
     const folder = mkdtempSync(join(tmpdir(),"court-archive-three-"));
     const db = new Journal(join(folder,"journal"));

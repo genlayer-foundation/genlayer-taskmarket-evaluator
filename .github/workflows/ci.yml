@@ -21,6 +21,7 @@ jobs:
       - run: pip install -r requirements-test.txt
       - run: genvm-lint check contracts/acp_evaluator.py
       - run: genvm-lint check contracts/taskmarket_scorecard.py
+      - run: genvm-lint check contracts/taskmarket_file_claim.py
       - run: genvm-lint check contracts/taskmarket_document_ranking.py
 
   test-direct:

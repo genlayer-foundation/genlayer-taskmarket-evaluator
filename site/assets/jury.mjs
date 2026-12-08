@@ -14,7 +14,7 @@ export function rulingLinks(m) {
 
 export const juryLabels = {
   approve: "Approved", reject: "Rejected", partial: "Partial award", needs_review: "Payment decision withheld",
-  error: "Evaluation failed", no_verdict: "No payment verdict", finalized: "Jury rulings finalized", enrolled: "Awaiting submission",
+  evidence_limited: "Insufficient evidence for a payment decision", error: "Evaluation failed", no_verdict: "No payment verdict", finalized: "Jury rulings finalized", enrolled: "Awaiting submission",
   submitted: "Awaiting jury", judging: "Jury deliberating", provisional: "Provisional decision", appeal: "Appeal in progress",
   awaiting_buyer: "Submission deadline passed · awaiting buyer action",
   entries_open: "Awaiting close of entries", window_closed: "Evaluator deadline passed", expired: "Task expired", cancelled: "Task cancelled", paused: "Evaluation paused", finalizing: "Finalizing evaluation",
@@ -33,11 +33,13 @@ export function evidenceLabel(domains) {
 
 export function milestoneLabel(m) {
   if (m.status === "Finalized") {
+    if (m.evidenceLimited && m.result?.verdict === "error") return juryLabels.evidence_limited;
     if (m.result?.verdict) return juryLabels[m.result.verdict];
     if (!m.refreshPending && !m.juryStale && m.rounds?.at(-1)?.result === 2) return "Jury disagreed · no verified verdict";
     return "Transaction finalized · no verified verdict";
   }
   if (m.status === "Accepted" && m.decision) {
+    if (m.evidenceLimited && m.result?.verdict === "error") return "Provisional decision · insufficient evidence";
     const outcome = {approve: "approve", reject: "reject", needs_review: "withhold payment decision", error: "ruling error"};
     return outcome[m.result?.verdict] ? "Provisional decision · " + outcome[m.result.verdict] : juryLabels.provisional;
   }
@@ -63,7 +65,7 @@ export function juryStage(phase, milestones, submissionClosedAt) {
 export function finalOutcome(milestones) {
   if (!milestones.length || !milestones.every(m => m.status === "Finalized" && m.result?.verdict)) return null;
   const verdicts = new Set(milestones.map(m => m.result.verdict));
-  if (verdicts.has("error")) return "error";
+  if (verdicts.has("error")) return milestones.some(m => m.result.verdict === "error" && !m.evidenceLimited) ? "error" : "evidence_limited";
   if (verdicts.has("needs_review")) return "needs_review";
   return verdicts.size === 1 ? milestones[0].result.verdict : "finalized";
 }
@@ -71,6 +73,7 @@ export function finalOutcome(milestones) {
 export function caseOutcome(record, feedVerdict) {
   // A resolver's verdict governs the eventual transfers. The headline follows the original jury decision.
   if (["approve", "partial", "reject"].includes(record.evaluatorVerdict)) return record.evaluatorVerdict;
+  if (feedVerdict === "error" && finalOutcome(record.milestones ?? []) === "evidence_limited") return "evidence_limited";
   if (["approve", "partial", "reject", "needs_review", "error", "no_verdict"].includes(feedVerdict)) return feedVerdict;
   if (record.bounty) return record.bounty.verdict || feedVerdict || null;
   return finalOutcome(record.milestones);

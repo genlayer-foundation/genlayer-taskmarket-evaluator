@@ -6,6 +6,12 @@ const milestone = verdict => ({ status:"Finalized", result:{verdict} });
 const mixed = [milestone("approve"), milestone("reject")];
 
 describe("case and explorer verdicts", () => {
+  it("distinguishes a finalized evidence limitation from a failed ruling", () => {
+    const limited = {...milestone("error"), evidenceLimited:true};
+    expect(caseOutcome({milestones:[limited]}, "error")).toBe("evidence_limited");
+    expect(caseOutcome({milestones:[limited,milestone("error")]})).toBe("error");
+    expect(caseOutcome({milestones:[{...limited,status:"Accepted"}]})).toBeNull();
+  });
   it("distinguishes a missed submission from a jury timeout and a confirmed closure", () => {
     const empty = [{status:"No submission received"}];
     expect(juryStage("tracked",empty,20)).toBe("awaiting_buyer");

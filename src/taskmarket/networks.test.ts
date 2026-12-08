@@ -108,6 +108,17 @@ describe("Bradbury rulings for Tempo mainnet", () => {
       await pinJuryPolicy(job, vi.fn(), async () => 5n);
       return job.juryPolicy;
     }
+    const claim = {...agreement, mode:"claim"};
+    expect(await policy(claim)).toBe("proposal-review/v4");
+    const existing = {...base, agreement:claim, decision:undefined, juryPolicy:"proposal-review/v3",
+      fundedJuryRotations:5, judgments:[{milestone:"prize",tx:zeroHash}]};
+    const save = vi.fn();
+    await pinJuryPolicy(existing,save,async () => { throw new Error("Cannot replace pinned terms"); });
+    expect(existing.juryPolicy).toBe("proposal-review/v3");
+    expect(save).not.toHaveBeenCalled();
+    expect(await policy({...claim, milestones:[{...claim.milestones[0],webDomains:["example.org"]}]})).toBe("proposal-review/v3");
+    expect(await policy({...claim, milestones:[...claim.milestones,{...claim.milestones[0],id:"part"}]})).toBe("proposal-review/v3");
+    expect(await policy({...claim, brief:"Write a short report."})).toBe("proposal-review/v3");
     expect(await policy(agreement)).toBe("document-ranking/v1");
     expect(await policy({...agreement, brief:brief.replace("2. Give", "3. Give")})).toBe(fallback);
     expect(await policy({...agreement, milestones:[{...agreement.milestones[0],webDomains:["example.org"]}]})).toBe(fallback);

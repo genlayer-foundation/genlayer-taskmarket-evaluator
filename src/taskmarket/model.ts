@@ -180,7 +180,7 @@ export type RequesterResolution = {
   workerStakeReturnUnits?: string;
 };
 export type Job = {
-  juryPolicy?: "proposal-review/v1" | "proposal-review/v2" | "proposal-review/v3" | "document-ranking/v1";
+  juryPolicy?: "proposal-review/v1" | "proposal-review/v2" | "proposal-review/v3" | "proposal-review/v4" | "document-ranking/v1";
   fundedJuryRotations?: number;
   fundedBountyRotations?: number; // Original bounty journals.
   id: Hash;
