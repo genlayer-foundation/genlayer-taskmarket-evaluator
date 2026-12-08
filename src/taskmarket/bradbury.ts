@@ -27,11 +27,13 @@ import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryR
 const contracts = new URL("../../contracts/", import.meta.url.replace("/dist/src/", "/src/"));
 export const code = readFileSync(fileURLToPath(new URL("acp_evaluator.py", contracts)));
 const scorecardCode = readFileSync(fileURLToPath(new URL("taskmarket_scorecard.py", contracts)));
+const documentRankingCode = readFileSync(fileURLToPath(new URL("taskmarket_document_ranking.py", contracts)));
 const scorecardPolicy = readFileSync(fileURLToPath(new URL("scorecard-policy.json", contracts)), "utf8");
 const juryPrograms = {
   "proposal-review/v1": code,
   "proposal-review/v2": readFileSync(fileURLToPath(new URL("legacy/taskmarket_scorecard_v2.py", contracts))),
   "proposal-review/v3": scorecardCode,
+  "document-ranking/v1": documentRankingCode,
 } satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
 const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",
@@ -183,7 +185,7 @@ async function connect() {
   const manager = await evm.readContract({ address: bradburyDeployment.consensus,
     abi: parseAbi(["function addressManager() view returns (address)"]), functionName: "addressManager" });
   if (address.parse(manager) !== bradburyDeployment.manager) throw new Error("Unexpected Bradbury Phase 3 address manager");
-  const programs = mainnet ? [code, scorecardCode] : [scorecardCode];
+  const programs = mainnet ? [code, scorecardCode] : [scorecardCode, documentRankingCode];
   const schemas = await Promise.all(programs.map(program => client.getContractSchemaForCode(program)));
   if (!schemas.every(schema => ["get_input", "get_result", "get_web_evidence"].every(method => schema.methods?.[method]?.readonly)))
     throw new Error("Phase 3 node could not verify the evaluator views");
@@ -201,6 +203,24 @@ export async function bradburyPreflight(wallet?: Address) {
     schemaVerified:true, wallet, balanceGEN:balance === undefined ? undefined : formatEther(balance), ...budget, bounty:budget};
 }
 
+function newJuryPolicy(agreement: Job["agreement"]): NonNullable<Job["juryPolicy"]> {
+  if (agreement.mode !== "bounty") return "proposal-review/v3";
+  if (mainnet) return "proposal-review/v1";
+  // Only select documentary ranking when the contract can unambiguously number the buyer's checklist.
+  if (!agreement.milestones[0]?.webDomains) {
+    const header = /^\s*(?:#{1,6}\s*)?acceptance criteria\s*:?[^\S\n]*$/im.exec(agreement.brief);
+    if (header) {
+      const after = agreement.brief.slice(header.index + header[0].length).trim();
+      const rows = after.split(/\r?\n\s*\r?\n/, 1)[0].split(/\r?\n/);
+      if (rows.length <= 63 && rows.every((row, i) => {
+        const match = /^\s*(\d+)[.)]\s+\S.*$/.exec(row);
+        return match && Number(match[1]) === i + 1;
+      })) return "document-ranking/v1";
+    }
+  }
+  return "proposal-review/v3";
+}
+
 // Claims created before rotation funding can have proposal review pinned but no signed jury yet.
 export async function pinJuryPolicy(job: Job, save: () => void, readRotations = fundedJuryRotations) {
   const bounty = job.agreement.mode === "bounty";
@@ -212,7 +232,7 @@ export async function pinJuryPolicy(job: Job, save: () => void, readRotations = 
     if (cap < 0n || cap > targetJuryRotations) throw new Error("Invalid Bradbury rotation cap");
     count = Number(cap);
     job.fundedJuryRotations = count;
-    job.juryPolicy ??= mainnet && bounty ? "proposal-review/v1" : "proposal-review/v3";
+    job.juryPolicy ??= newJuryPolicy(job.agreement);
     save();
   }
   if (!job.juryPolicy || (!bounty && count === undefined)) return 0n;

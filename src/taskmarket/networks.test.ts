@@ -79,6 +79,22 @@ describe("Bradbury rulings for Tempo mainnet", () => {
       expect(JSON.parse(inputs(old,old.judgments[1])[3]).comparison_policy).toBeUndefined();
     }
   });
+  it("uses document ranking only for testnet bounties with a numbered files-only checklist", async () => {
+    vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-testnet");
+    const {pinJuryPolicy} = await import("./bradbury.js");
+    const base = fixture("settled-pilot");
+    const brief = "Deliver a reference.\n\nAcceptance criteria:\n1. Name the networks.\n2. Give the chain IDs.\n\nEnd.";
+    const agreement = {...base.agreement, version:"genlayer-taskmarket/v2", mode:"bounty", brief,
+      milestones:[{id:"prize",rubric:"Use the posted brief.",awardUnits:"1"}]};
+    async function policy(terms:typeof agreement) {
+      const job = {...base, agreement:terms, decision:undefined, judgments:[{milestone:"first"}]};
+      await pinJuryPolicy(job, vi.fn(), async () => 5n);
+      return job.juryPolicy;
+    }
+    expect(await policy(agreement)).toBe("document-ranking/v1");
+    expect(await policy({...agreement, brief:brief.replace("2. Give", "3. Give")})).toBe("proposal-review/v3");
+    expect(await policy({...agreement, milestones:[{...agreement.milestones[0],webDomains:["example.org"]}]})).toBe("proposal-review/v3");
+  });
   it("uses the verified scorecard for new mainnet claims and preserves the mainnet bounty policy", async () => {
     vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-mainnet");
     const {pinJuryPolicy} = await import("./bradbury.js");
