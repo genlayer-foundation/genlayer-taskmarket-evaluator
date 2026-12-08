@@ -79,8 +79,9 @@ describe("Bradbury rulings for Tempo mainnet", () => {
       expect(JSON.parse(inputs(old,old.judgments[1])[3]).comparison_policy).toBeUndefined();
     }
   });
-  it("uses document ranking only for testnet bounties with a numbered files-only checklist", async () => {
-    vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-testnet");
+  it.each(["tempo-testnet", "tempo-mainnet"])("ranks only numbered files-only bounty checklists on %s", async network => {
+    vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", network);
+    const fallback = network === "tempo-mainnet" ? "proposal-review/v1" : "proposal-review/v3";
     const {pinJuryPolicy} = await import("./bradbury.js");
     const base = fixture("settled-pilot");
     const brief = "Deliver a reference.\n\nAcceptance criteria:\n1. Name the networks.\n2. Give the chain IDs.\n\nEnd.";
@@ -92,8 +93,8 @@ describe("Bradbury rulings for Tempo mainnet", () => {
       return job.juryPolicy;
     }
     expect(await policy(agreement)).toBe("document-ranking/v1");
-    expect(await policy({...agreement, brief:brief.replace("2. Give", "3. Give")})).toBe("proposal-review/v3");
-    expect(await policy({...agreement, milestones:[{...agreement.milestones[0],webDomains:["example.org"]}]})).toBe("proposal-review/v3");
+    expect(await policy({...agreement, brief:brief.replace("2. Give", "3. Give")})).toBe(fallback);
+    expect(await policy({...agreement, milestones:[{...agreement.milestones[0],webDomains:["example.org"]}]})).toBe(fallback);
   });
   it("uses the verified scorecard for new mainnet claims and preserves the mainnet bounty policy", async () => {
     vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-mainnet");

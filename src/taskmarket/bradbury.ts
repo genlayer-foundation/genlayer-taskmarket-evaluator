@@ -185,7 +185,7 @@ async function connect() {
   const manager = await evm.readContract({ address: bradburyDeployment.consensus,
     abi: parseAbi(["function addressManager() view returns (address)"]), functionName: "addressManager" });
   if (address.parse(manager) !== bradburyDeployment.manager) throw new Error("Unexpected Bradbury Phase 3 address manager");
-  const programs = mainnet ? [code, scorecardCode] : [scorecardCode, documentRankingCode];
+  const programs = mainnet ? [code, scorecardCode, documentRankingCode] : [scorecardCode, documentRankingCode];
   const schemas = await Promise.all(programs.map(program => client.getContractSchemaForCode(program)));
   if (!schemas.every(schema => ["get_input", "get_result", "get_web_evidence"].every(method => schema.methods?.[method]?.readonly)))
     throw new Error("Phase 3 node could not verify the evaluator views");
@@ -205,20 +205,18 @@ export async function bradburyPreflight(wallet?: Address) {
 
 function newJuryPolicy(agreement: Job["agreement"]): NonNullable<Job["juryPolicy"]> {
   if (agreement.mode !== "bounty") return "proposal-review/v3";
-  if (mainnet) return "proposal-review/v1";
-  // Only select documentary ranking when the contract can unambiguously number the buyer's checklist.
-  if (!agreement.milestones[0]?.webDomains) {
-    const header = /^\s*(?:#{1,6}\s*)?acceptance criteria\s*:?[^\S\n]*$/im.exec(agreement.brief);
-    if (header) {
-      const after = agreement.brief.slice(header.index + header[0].length).trim();
-      const rows = after.split(/\r?\n\s*\r?\n/, 1)[0].split(/\r?\n/);
-      if (rows.length <= 63 && rows.every((row, i) => {
-        const match = /^\s*(\d+)[.)]\s+\S.*$/.exec(row);
-        return match && Number(match[1]) === i + 1;
-      })) return "document-ranking/v1";
-    }
-  }
-  return "proposal-review/v3";
+  const fallback = mainnet ? "proposal-review/v1" : "proposal-review/v3";
+  if (agreement.milestones.some(m => m.webDomains)) return fallback;
+  // A wrapped or nested checklist needs the full brief, just as in the document jury.
+  const header = /^\s*(?:#{1,6}\s*)?acceptance criteria\s*:?[^\S\n]*$/im.exec(agreement.brief);
+  if (!header) return fallback;
+  const after = agreement.brief.slice(header.index + header[0].length).trim();
+  const rows = after.split(/\r?\n\s*\r?\n/, 1)[0].split(/\r?\n/);
+  const numbered = rows.length <= 63 && rows.every((row, i) => {
+    const match = /^\s*(\d+)[.)]\s+\S.*$/.exec(row);
+    return match && Number(match[1]) === i + 1;
+  });
+  return numbered ? "document-ranking/v1" : fallback;
 }
 
 // Claims created before rotation funding can have proposal review pinned but no signed jury yet.
