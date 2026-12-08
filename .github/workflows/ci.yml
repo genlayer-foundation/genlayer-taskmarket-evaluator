@@ -20,6 +20,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-test.txt
       - run: genvm-lint check contracts/acp_evaluator.py
+      - run: genvm-lint check contracts/taskmarket_scorecard.py
 
   test-direct:
     runs-on: ubuntu-latest

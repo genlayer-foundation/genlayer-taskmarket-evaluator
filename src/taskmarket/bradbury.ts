@@ -17,18 +17,16 @@ import {
   type Address,
   type Hash,
 } from "viem";
-import { address, commitment, entryEvidence, Review, rulingSchema, type Job, type Judgment } from "./model.js";
+import { address, commitment, entryEvidence, mainnet, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { juryCall, journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
 import { stageJuryInputs, stagedDescriptor } from "./juryInputs.js";
 import { webSources } from "./webSources.js";
 import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
 import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryRotations, targetJuryRotations, juryDepositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
-export const code = readFileSync(
-  fileURLToPath(
-    new URL("../../contracts/acp_evaluator.py", new URL(import.meta.url.replace("/dist/src/", "/src/"))),
-  ),
-);
+const contracts = new URL("../../contracts/", import.meta.url.replace("/dist/src/", "/src/"));
+export const code = readFileSync(fileURLToPath(new URL("acp_evaluator.py", contracts)));
+const scorecardCode = readFileSync(fileURLToPath(new URL("taskmarket_scorecard.py", contracts)));
 const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",
   "event NewTransaction(bytes32 indexed txId,address indexed recipient,address indexed activator)",
@@ -55,6 +53,7 @@ export function inputs(job: Job, j: Judgment) {
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
     ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
+    ...(job.juryPolicy === "proposal-review/v2" && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
     ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
       && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
@@ -177,7 +176,7 @@ async function connect() {
   const manager = await evm.readContract({ address: bradburyDeployment.consensus,
     abi: parseAbi(["function addressManager() view returns (address)"]), functionName: "addressManager" });
   if (address.parse(manager) !== bradburyDeployment.manager) throw new Error("Unexpected Bradbury Phase 3 address manager");
-  const schema = await client.getContractSchemaForCode(code);
+  const schema = await client.getContractSchemaForCode(mainnet ? code : scorecardCode);
   if (!["get_input", "get_result", "get_web_evidence"].every(method => schema.methods?.[method]?.readonly))
     throw new Error("Phase 3 node could not verify the evaluator views");
   return client;
@@ -205,7 +204,7 @@ export async function pinJuryPolicy(job: Job, save: () => void, readRotations = 
     if (cap < 0n || cap > targetJuryRotations) throw new Error("Invalid Bradbury rotation cap");
     count = Number(cap);
     job.fundedJuryRotations = count;
-    job.juryPolicy = "proposal-review/v1";
+    job.juryPolicy ??= mainnet ? "proposal-review/v1" : "proposal-review/v2";
     save();
   }
   if (!job.juryPolicy || (!bounty && count === undefined)) return 0n;
@@ -301,7 +300,8 @@ export async function bradbury(privateKey: Hash) {
       if ((await evm.getBalance({ address: account.address })) <= fees.feeValue)
         throw new Error("Waiting for Bradbury test GEN to cover the deposit and network fee");
       try {
-        await client.deployContract({ account: signer, code:original?.code ?? new Uint8Array(code), args:payload,
+        const program = job.juryPolicy === "proposal-review/v2" ? scorecardCode : code;
+        await client.deployContract({ account: signer, code:original?.code ?? new Uint8Array(program), args:payload,
           fees, consensusMaxRotations:Number(rotations) });
       } catch (error) {
         if (error !== journaled) throw error;

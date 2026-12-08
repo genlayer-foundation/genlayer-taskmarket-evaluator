@@ -44,6 +44,7 @@ describe("Bradbury rulings for Tempo mainnet", () => {
     expect(decide({...job, judgments:[{...original, ...fresh}]}).evidenceHash).not.toBe(job.decision.evidenceHash);
   });
   it("pins proposal review across a whole new case and keeps existing juries on their original terms", async () => {
+    vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-testnet");
     const {inputs,pinJuryPolicy} = await import("./bradbury.js");
     const fresh = fixture("settled-pilot");
     fresh.agreement.version = "genlayer-taskmarket/v2";
@@ -51,11 +52,12 @@ describe("Bradbury rulings for Tempo mainnet", () => {
     fresh.judgments = [{milestone:fresh.agreement.milestones[0].id}];
     const save = vi.fn();
     expect(await pinJuryPolicy(fresh,save,async () => 5n)).toBe(5n);
-    expect(JSON.parse(inputs(fresh,fresh.judgments[0])[3]).comparison_policy).toBe("proposal-review/v1");
+    expect(JSON.parse(inputs(fresh,fresh.judgments[0])[3]).comparison_policy).toBe("proposal-review/v2");
     expect(await pinJuryPolicy(fresh,save,async () => 5n)).toBe(5n);
     expect(save).toHaveBeenCalledTimes(1);
-    const previouslyQueued = {...fresh, fundedJuryRotations:undefined};
+    const previouslyQueued = {...fresh, juryPolicy:"proposal-review/v1" as const, fundedJuryRotations:undefined};
     expect(await pinJuryPolicy(previouslyQueued,save,async () => 10n)).toBe(10n);
+    expect(previouslyQueued.juryPolicy).toBe("proposal-review/v1");
     const alreadySigned = {...fresh, fundedJuryRotations:undefined, judgments:[{milestone:"old",tx:zeroHash}]};
     expect(await pinJuryPolicy(alreadySigned,save)).toBe(0n);
     const oldBounty = {...alreadySigned, agreement:{...fresh.agreement,mode:"bounty"}, fundedBountyRotations:5};
@@ -73,6 +75,16 @@ describe("Bradbury rulings for Tempo mainnet", () => {
       expect(old.juryPolicy).toBeUndefined();
       expect(JSON.parse(inputs(old,old.judgments[1])[3]).comparison_policy).toBeUndefined();
     }
+  });
+  it("keeps the existing jury policy for a new job backed by mainnet escrow", async () => {
+    vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-mainnet");
+    const {pinJuryPolicy} = await import("./bradbury.js");
+    const job = fixture("settled-pilot");
+    job.agreement.version = "genlayer-taskmarket/v2";
+    delete job.decision;
+    job.judgments = [{milestone:job.agreement.milestones[0].id}];
+    await pinJuryPolicy(job, vi.fn(), async () => 5n);
+    expect(job.juryPolicy).toBe("proposal-review/v1");
   });
   it("requires explicit payment and ruling networks and a zero evaluator fee", async () => {
     vi.stubEnv("TASKMARKET_SETTLEMENT_NETWORK", "tempo-mainnet");
