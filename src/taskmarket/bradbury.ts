@@ -169,6 +169,39 @@ export async function provisionalReasons(job: Job, j: Judgment, tx: Hash) {
   const result = rulingSchema.parse(value);
   return { verdict: result.verdict, reasoning: result.reasoning };
 }
+// Bradbury throttles schema inspection independently of reads and broadcasts. Share
+// successful checks for identical code, but let a later tick retry a failed lookup.
+export function createSchemaVerifier(
+  lookup: (program: Uint8Array) => Promise<{methods?:Record<string,{readonly?:boolean}>}>,
+  wait = (ms:number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+) {
+  const checks = new Map<Hash,Promise<void>>();
+  async function check(program: Uint8Array) {
+    for (let attempt = 0; ; attempt++) {
+      let schema;
+      try {
+        schema = await lookup(program);
+      } catch (error) {
+        if (attempt >= 4 || !/rate limit|too many requests|\b429\b|-32017/i.test(String(error))) throw error;
+        await wait(1000 * 2 ** attempt);
+        continue;
+      }
+      if (!["get_input","get_result","get_web_evidence"].every(method => schema.methods?.[method]?.readonly))
+        throw new Error("Phase 3 node could not verify the evaluator views");
+      return;
+    }
+  }
+  return (program:Uint8Array) => {
+    const digest = keccak256(program);
+    const cached = checks.get(digest);
+    if (cached) return cached;
+    const pending = check(program).catch(error => { checks.delete(digest); throw error; });
+    checks.set(digest, pending);
+    return pending;
+  };
+}
+const verifyJuryProgram = createSchemaVerifier(program => observer.getContractSchemaForCode(program));
+
 async function connect() {
   const client = observer;
   const [chain, genesis] = await Promise.all([evm.getChainId(), evm.getBlock({ blockNumber: 0n })]);
@@ -185,10 +218,9 @@ async function connect() {
   const manager = await evm.readContract({ address: bradburyDeployment.consensus,
     abi: parseAbi(["function addressManager() view returns (address)"]), functionName: "addressManager" });
   if (address.parse(manager) !== bradburyDeployment.manager) throw new Error("Unexpected Bradbury Phase 3 address manager");
-  const programs = mainnet ? [code, scorecardCode, documentRankingCode] : [scorecardCode, documentRankingCode];
-  const schemas = await Promise.all(programs.map(program => client.getContractSchemaForCode(program)));
-  if (!schemas.every(schema => ["get_input", "get_result", "get_web_evidence"].every(method => schema.methods?.[method]?.readonly)))
-    throw new Error("Phase 3 node could not verify the evaluator views");
+  // One representative program checks execution-node availability at startup.
+  // Additional pinned programs are checked before their exact bytes can be signed.
+  await verifyJuryProgram(scorecardCode);
   return client;
 }
 export async function bradburyPreflight(wallet?: Address) {
@@ -301,6 +333,8 @@ export async function bradbury(privateKey: Hash) {
       if (!deadlineMs || Date.now() >= deadlineMs) throw new Error("Bradbury deployment requires an open evaluation window");
       // Stop the SDK after signing. The durable journal is the source for every broadcast.
       const original = j.replaces ? await originalDeployment(j.replaces,args,account.address) : undefined;
+      const program = original?.code ?? (job.juryPolicy ? juryPrograms[job.juryPolicy] : code);
+      await verifyJuryProgram(program);
       const journaled = new Error("Deployment journaled");
       const signer: typeof account = {
         ...account,
@@ -329,8 +363,7 @@ export async function bradbury(privateKey: Hash) {
       if ((await evm.getBalance({ address: account.address })) <= fees.feeValue)
         throw new Error("Waiting for Bradbury test GEN to cover the deposit and network fee");
       try {
-        const program = job.juryPolicy ? juryPrograms[job.juryPolicy] : code;
-        await client.deployContract({ account: signer, code:original?.code ?? new Uint8Array(program), args:payload,
+        await client.deployContract({ account: signer, code:new Uint8Array(program), args:payload,
           fees, consensusMaxRotations:Number(rotations) });
       } catch (error) {
         if (error !== journaled) throw error;

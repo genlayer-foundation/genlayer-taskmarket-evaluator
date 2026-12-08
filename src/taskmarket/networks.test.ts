@@ -8,6 +8,22 @@ import { keccak256, zeroHash } from "viem";
 const fixture = (name: string) => JSON.parse(readFileSync("examples/taskmarket/" + name + ".json", "utf8"));
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 describe("Bradbury rulings for Tempo mainnet", () => {
+  it("shares verified contract schemas and retries rate limits without accepting a missing method", async () => {
+    const {createSchemaVerifier} = await import("./bradbury.js");
+    const ok = {methods:Object.fromEntries(["get_input","get_result","get_web_evidence"].map(name => [name,{readonly:true}]))};
+    const lookup = vi.fn().mockRejectedValueOnce(new Error("rate limit exceeded for method: gen_getContractSchema"))
+      .mockResolvedValueOnce(ok).mockResolvedValueOnce({methods:{}}).mockResolvedValueOnce(ok);
+    const wait = vi.fn().mockResolvedValue(undefined);
+    const verify = createSchemaVerifier(lookup, wait);
+    const program = Uint8Array.of(1), other = Uint8Array.of(2);
+    await Promise.all([verify(program),verify(program.slice())]);
+    await verify(program);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(wait).toHaveBeenCalledOnce();
+    await expect(verify(other)).rejects.toThrow("could not verify");
+    await verify(other);
+    expect(lookup).toHaveBeenCalledTimes(4);
+  });
   it("releases a held nonce only for the original envelope in a canonical finalized block", async () => {
     const {envelopeFinalized} = await import("./bradbury.js");
     const signed = "0x1234" as const, evmTx = keccak256(signed), blockHash = keccak256(evmTx);
