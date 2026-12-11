@@ -151,7 +151,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   row.rulings.forEach((r, i) => {
     const m = ms[i], item = element("li");
     item.append(element("h3", r.milestone + " · " + milestoneLabel(m)), element("p", r.rubric),
-      element("p", m.entryIssue || evidenceLabel(r.webDomains)),
+      element("p", m.entryIssue || evidenceLabel(m.webDomains ?? r.webDomains, row.brief)),
       element("p", (row.mode === "bounty" ? "Contest prize " : "Agreed price ") + money(r.priceUnits, network.token)));
     if (ms.length > 1)
       for (const receipt of rulingLinks(m)) item.append(link(receipt.label, receipt.url));

@@ -100,7 +100,7 @@ export class Assignments {
       } catch (error) {
         if (error instanceof PublicPostingIssue)
           db.prepare("INSERT INTO assignment_public_issues VALUES(?,?,?) ON CONFLICT(task) DO UPDATE SET code=excluded.code,checked_at=excluded.checked_at")
-            .run(id,error.code,this.io.now());
+            .run(id,error.code === "faucet" ? "web" : error.code,this.io.now());
         else db.prepare("DELETE FROM assignment_public_issues WHERE task=?").run(id);
         const reason = error instanceof Error ? error.message.slice(0,250) : "Assignment lookup unavailable";
         db.prepare("UPDATE assignment_queue SET retry_at=?,reason=? WHERE wallet=? AND task=?")

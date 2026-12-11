@@ -203,16 +203,17 @@ export class CaseNotices {
           JSON.stringify(previous.projectFunding) === JSON.stringify(projectFunding)) return;
     }
     const submissionClosedAt = job.phase === "tracked" ? job.submissionClosedAt : undefined;
+    const faucetDomains = job.faucetReportUrl ? [new URL(job.faucetReportUrl).hostname] : undefined;
     const milestones: CaseMilestone[] = job.evidence ? await Promise.all(job.judgments.map(async j => {
       const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone));
-      const domains = (j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find(m => m.id === j.milestone))?.webDomains;
+      const domains = faucetDomains ?? (j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find(m => m.id === j.milestone))?.webDomains;
       const evidenceLimited = job.juryPolicy === "proposal-review/v4" && record.result?.verdict === "error" &&
         record.result.reasoning.startsWith("The agreed files cannot establish: ");
       return { ...record, ...(j.replaces && {originalJury:j.replaces.tx}), ...(domains && {webDomains:domains}),
         ...(j.entryTx && {entryTx:j.entryTx}), score:j.result?.success ? j.result.score : undefined,
         evidenceLimited:evidenceLimited ? true as const : undefined };
     })) : job.agreement.milestones.map(m => ({
-      milestone: m.id, webDomains: m.webDomains,
+      milestone: m.id, webDomains: faucetDomains ?? m.webDomains,
       status: submissionClosedAt ? "No submission received" : job.phase === "window_closed" || job.message === "Evaluation deadline passed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
     }));
     const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, submissionClosedAt, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,

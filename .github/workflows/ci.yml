@@ -23,6 +23,7 @@ jobs:
       - run: genvm-lint check contracts/taskmarket_scorecard.py
       - run: genvm-lint check contracts/taskmarket_file_claim.py
       - run: genvm-lint check contracts/taskmarket_document_ranking.py
+      - run: genvm-lint check contracts/taskmarket_faucet_ranking.py
 
   test-direct:
     runs-on: ubuntu-latest

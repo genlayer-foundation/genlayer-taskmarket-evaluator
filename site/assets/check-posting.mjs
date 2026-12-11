@@ -35,7 +35,9 @@ form.addEventListener("submit", async event => {
       const fraction = (units % 1000000n).toString().padStart(6,"0").replace(/0+$/,"");
       const amount = (units / 1000000n).toString() + (fraction ? "." + fraction : "");
       const item = node("li", amount + " " + token + " · " + m.rubric);
-      item.append(node("p", m.webDomains?.length
+      item.append(node("p", preview.faucetReport
+        ? "Workers submit faucets.json with a URL and checkedAt per faucet. Judges verify a successful dispensing observation from the 24 hours before delivery in " + preview.faucetReport + "."
+        : m.webDomains?.length
         ? "The jury can open up to three cited pages from " + m.webDomains.join(", ") + "."
         : "The jury will use the submitted files and Taskmarket records. If payment depends on a live event, add a Web evidence: line naming the official domains before funding."));
       list.append(item);

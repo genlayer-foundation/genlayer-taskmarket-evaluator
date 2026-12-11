@@ -20,6 +20,7 @@ import {
 import { address, commitment, entryEvidence, mainnet, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { juryCall, journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
 import { stageJuryInputs, stagedDescriptor } from "./juryInputs.js";
+import {readArchiveDigest} from "./faucetArchive.js";
 import { webSources } from "./webSources.js";
 import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
 import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryRotations, targetJuryRotations, juryDepositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
@@ -35,6 +36,7 @@ const juryPrograms = {
   "proposal-review/v3": scorecardCode,
   "proposal-review/v4": readFileSync(fileURLToPath(new URL("taskmarket_file_claim.py", contracts))),
   "document-ranking/v1": documentRankingCode,
+  "faucet-ranking/v1": readFileSync(fileURLToPath(new URL("taskmarket_faucet_ranking.py", contracts))),
 } satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
 const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",
@@ -62,6 +64,7 @@ export function inputs(job: Job, j: Judgment) {
     evidenceHash: commitment(e),
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
+    ...(job.juryPolicy === "faucet-ranking/v1" && {faucet_report:job.faucetReportUrl, faucet_archive:job.faucetArchive}),
     ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
     ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4") && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
     ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
@@ -265,7 +268,7 @@ export async function pinJuryPolicy(job: Job, save: () => void, readRotations = 
     if (cap < 0n || cap > targetJuryRotations) throw new Error("Invalid Bradbury rotation cap");
     count = Number(cap);
     job.fundedJuryRotations = count;
-    job.juryPolicy ??= newJuryPolicy(job.agreement);
+    job.juryPolicy ??= job.faucetReportUrl ? "faucet-ranking/v1" : newJuryPolicy(job.agreement);
     save();
   }
   if (!job.juryPolicy || (!bounty && count === undefined)) return 0n;
@@ -330,6 +333,15 @@ export async function bradbury(privateKey: Hash) {
       return;
     }
     const rotations = j.replaces ? BigInt(j.replaces.rotations) : await pinJuryPolicy(job,save);
+    if (job.juryPolicy === "faucet-ranking/v1" && !job.faucetArchive) {
+      if (j.signed || j.evmTx || j.tx || j.replaces || !j.taskExpiresAtUTC)
+        throw new Review("Missing original faucet archive commitment");
+      const source = job.faucetReportUrl;
+      if (!source) throw new Review("Missing enrolled faucet monitor");
+      const sha256 = await readArchiveDigest(source,j.taskExpiresAtUTC);
+      job.faucetArchive = {cutoffUTC:j.taskExpiresAtUTC,sha256};
+      save();
+    }
     bindRulingDeployment(j);
     const args = inputs(job, j);
     if (!j.signed && !j.tx) {

@@ -37,6 +37,16 @@
     <noscript>Enable JavaScript to check a draft locally. The <a href="/">buyer guide</a> lists the service terms.</noscript>
     <section id="result" aria-live="polite" aria-atomic="true"></section>
     <p>Workers deliver public UTF-8 text, Markdown, CSV, JSON or Python source up to 48 KiB per entry. To use web evidence, add an exact public domain on a <code>Web evidence:</code> line. The jury reads up to three cited HTTPS pages.</p>
+    <details><summary>How to post a working-faucet bounty</summary>
+      <p>Choose a public HTTPS monitor you trust to record successful token dispensing. Give workers its URL in the brief, on its own line in this format.</p>
+      <pre><code>Faucet evidence: observed-24h/v1 https://monitor.example.org/report.json</code></pre>
+      <p>Replace the example URL with your JSON report. Require workers to submit a file named <code>faucets.json</code> with one row per faucet. The URL and UTC time must match a successful monitor observation within 24 hours before delivery. A later closure recorded before delivery invalidates that observation.</p>
+      <p>The monitor publishes observations like this.</p>
+      <pre><code>{"version":"faucet-status/v1","observations":[{"url":"https://faucet.example.org/","checkedAt":"2026-12-01T10:00:00Z","dispensing":true}]}</code></pre>
+      <p>A worker cites that observation in <code>faucets.json</code> and includes any other fields your brief requires.</p>
+      <pre><code>[{"url":"https://faucet.example.org/","checkedAt":"2026-12-01T10:00:00Z"}]</code></pre>
+      <p>Missing or contradicted proof scores zero. The jury checks the other requirements for entries with verified observations. If the agreed report goes offline or its historical records change, the evaluator retries. A monitor failure can leave the bounty unresolved.</p>
+    </details>
     <p>On either payment network, GenLayer’s AI jury rules on Bradbury testnet. Internet Court checks the actual assignment and public visibility after you post.</p>
   </main>
 </body>

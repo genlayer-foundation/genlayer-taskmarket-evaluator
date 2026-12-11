@@ -1,3 +1,4 @@
+import {checkFaucetPosting} from "./faucetEvidence.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -36,9 +37,12 @@ export class Journal {
   }
   track(input: string, agreement: Agreement, postedDescriptionHash?: Job["postedDescriptionHash"], project?:Job["project"]) {
     const id = hash.parse(input);
+    const existing = this.get(id);
+    const source = existing ? existing.faucetReportUrl : checkFaucetPosting(agreement);
     const job: Job = {
       id,
       phase: "tracked",
+      ...(source && {faucetReportUrl:source}),
       ...(postedDescriptionHash && {postedDescriptionHash}),
       ...(project && {project}),
       agreement,

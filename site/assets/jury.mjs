@@ -25,7 +25,10 @@ export function missedSubmissionText(timestamp) {
     " without a delivery. The buyer can manage the escrow on Taskmarket.";
 }
 
-export function evidenceLabel(domains) {
+export function evidenceLabel(domains, brief = "") {
+  const declaration = brief.match(/^Faucet evidence: observed-24h\/v1 (https:\/\/[^\s]+)$/m);
+  if (declaration && URL.canParse(declaration[1]))
+    return "The buyer named " + new URL(declaration[1]).hostname + " as the dispensing log for this bounty.";
   return Array.isArray(domains) && domains.length
     ? "The jury reads the submitted files and cited public pages from " + domains.join(", ") + "."
     : "The jury reads the submitted files only. Links are treated as text.";
