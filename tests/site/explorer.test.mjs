@@ -58,9 +58,31 @@ it("isolates misfiled settlements, keeps their jury links and restores summaries
   const partial=cards.children.find(c=>c.dataset.key.endsWith(other));
   expect(partial.querySelectorAll("a").map(a=>a.href)).toEqual(["/case?network=tempo-mainnet&task="+other]);
   expect(JSON.stringify(partial)).not.toContain("unverified");
+  await new Promise(resolve=>setTimeout(resolve,0));
   feed.inProgress=[good,{...good,id:other}];
   const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+31000);
   try { await refresh(); } finally { clock.mockRestore(); }
   expect(status.textContent).toBe("2 records");
   expect(cards.children.every(c=>c.querySelector("details"))).toBe(true);
+});
+
+it("recovers a perfect-score settlement only when live rulings, winner, and payment match",async()=>{
+  const {settledBounty}=await import("../../site/assets/settled-bounty.mjs");
+  const h=n=>"0x"+n.repeat(64), winner="0x"+"a".repeat(40);
+  const settlement={tx:h("1"),transfers:[{role:"worker",recipient:winner,units:"100"}]};
+  const row={network:"tempo-mainnet",mode:"bounty",id:h("2"),phase:"settled",winner,winningEntry:h("3"),
+    settlement,rewardUnits:"100",rulings:[{milestone:"A",entryTx:h("3"),tx:h("4"),score:100,result:"approve",reason:"Passed"},
+      {milestone:"B",entryTx:h("5"),tx:h("6")}]};
+  const live={network:row.network,id:row.id,phase:"settled",settlement,evaluatorVerdict:"approve",
+    bounty:{winner,winningEntry:h("3"),verdict:"approve"},milestones:[
+      {...row.rulings[0],status:"Finalized",result:{verdict:"approve",reasoning:"Passed"}},
+      {...row.rulings[1],status:"Finalized",originalJury:h("7")}]};
+  expect(settledBounty(row,live)).toMatchObject({rankingProof:"perfect-tiebreak",settlementTx:h("1"),amountUnits:"100"});
+  for(const change of [r=>r.settlement.transfers[0].units="99",r=>r.milestones[0].score=99,
+    r=>r.milestones[1].originalJury=undefined,r=>r.milestones[1].status="Accepted",
+    r=>r.bounty.winner="unknown",r=>r.id=h("8"),r=>r.milestones[1].tx=h("9")]) {
+    const other=structuredClone(live);change(other);
+    expect(settledBounty(row,other)).toBeUndefined();
+  }
+  expect(settledBounty({...row,rulings:[...row.rulings].reverse()},{...live,milestones:[...live.milestones].reverse()})).toBeUndefined();
 });

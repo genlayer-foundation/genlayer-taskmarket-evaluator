@@ -1,3 +1,4 @@
+import {settledBounty} from "./settled-bounty.mjs";
 import {eligibilityReasons} from "./eligibility-reasons.mjs";
 import {renderSettlement} from "./settlement.mjs";
 import {evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
@@ -266,12 +267,21 @@ function filter() {
   refresh();
 }
 
+async function recoverBounty(row) {
+  try {
+    const response = await fetch("/cases/" + caseKey(row) + ".json", {cache:"no-store", signal:AbortSignal.timeout(4500)});
+    if (!response.ok) return;
+    const complete = settledBounty(row, await response.json());
+    if (validRecord(complete, "evaluations")) return complete;
+  } catch { /* Leave the direct case link available while the live record catches up. */ }
+}
+
 async function readIndex() {
   const response = await fetch("/completed.json", {signal: AbortSignal.timeout(12000)});
   if (!response.ok) throw Error();
   const feed = await response.json();
   if (feed.version !== 1) throw Error();
-  const rows = [], missing = new Map();
+  const rows = [], missing = new Map(), settlements = [];
   let partial = false;
   for (const group of ["evaluations","unsettled","inProgress","closed"]) {
     const entries = feed[group] === undefined && group !== "evaluations" ? [] : feed[group];
@@ -279,17 +289,29 @@ async function readIndex() {
     for (const row of entries) {
       if (validRecord(row, group)) {
         rows.push({...row, unavailable:false, active:group === "inProgress"});
+      } else if (group === "inProgress" && validIdentity(row) && row.mode === "bounty" && row.phase === "settled") {
+        settlements.push(row);
       } else {
         // Keep the independent case permalink. Never infer a payment or verdict from a broken summary.
         partial = true;
-        if (validIdentity(row)) missing.set(caseKey(row), {id:row.id, network:row.network, venue:row.venue,
-          brief:"", rulings:[], unavailable:true, updatedAt:"1970-01-01T00:00:00Z"});
+        if (validIdentity(row)) missing.set(caseKey(row), row);
       }
     }
   }
   const known = new Set(rows.map(caseKey));
+  await Promise.all(settlements.map(async row => {
+    const key = caseKey(row);
+    if (known.has(key)) return;
+    const recovered = await recoverBounty(row);
+    if (recovered && !known.has(key)) {
+      rows.push({...recovered, active:false, unavailable:false});
+      known.add(key);
+    } else if (!recovered) missing.set(key,row);
+  }));
   for (const [key, row] of missing) if (!known.has(key)) {
-    rows.push(row);
+    partial = true;
+    rows.push({id:row.id, network:row.network, venue:row.venue,
+      brief:"", rulings:[], unavailable:true, updatedAt:"1970-01-01T00:00:00Z"});
     known.add(key);
   }
   for (const row of Array.isArray(feed.eligibility) ? feed.eligibility : []) {
