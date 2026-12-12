@@ -76,6 +76,8 @@ const delivery = {
   verdict_reconciliation: "Taskmarket reported an earlier request for this verdict. Its outcome is still unconfirmed.",
   verdict_fee_check: "Taskmarket reported a problem with the verdict submission fee.",
   award_restricted: "Taskmarket reported a transfer restriction.",
+  award_tap_required: "Taskmarket requires the winning wallet to be TAP Verified at payout. The winner needs to restore verification on that wallet. Internet Court will retry the same award.",
+  verdict_requirement_unmet: "Taskmarket blocked the verdict because a task requirement was not met. Internet Court will retry the same decision.",
   verdict_not_accepted: "Taskmarket did not accept the verdict request. Internet Court will retry the same decision.",
   verdict_rate_limited: "Taskmarket limited requests. Internet Court will retry the same decision.",
   verdict_retrying: "Internet Court is retrying delivery of the verdict to Taskmarket."

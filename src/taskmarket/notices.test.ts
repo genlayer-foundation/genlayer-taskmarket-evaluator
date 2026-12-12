@@ -17,6 +17,7 @@ describe("participant appeal notices", () => {
     for (const [reason, phase] of [
       ["intent_in_flight","verdict_processing"], ["idempotency_key_reused","verdict_reconciliation"],
       ["payment_preflight_rejected","verdict_fee_check"], ["recipient_receive_policy_blocked","award_restricted"],
+      ["payee_tap_required","award_tap_required"], ["task_requirement_not_met","verdict_requirement_unmet"],
       ["invalid_input","verdict_not_accepted"], ["HTTP 429","verdict_rate_limited"],
       ["unknown_private_code","verdict_retrying"], ["https://private.example.com/","ready"],
     ]) {

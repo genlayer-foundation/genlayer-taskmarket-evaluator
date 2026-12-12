@@ -106,6 +106,23 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertEqual(feed["closed"][0]["phase"],"window_closed")
         self.assertFalse(feed["inProgress"] or feed["evaluations"])
 
+    def test_contradictory_checksums_are_visible_without_a_fabricated_ruling(self):
+        job = copy.deepcopy(self.job)
+        job["agreement"]["mode"] = "bounty"
+        job["phase"] = "evaluating"
+        job.pop("settlement")
+        job.pop("decision")
+        reason = "The submitted SHA-256 and Keccak-256 checksums disagree for the same file."
+        job["judgments"] = [{"milestone":"Entry 1", "entryTx":"0x"+"1"*64, "entryIssue":reason},
+                            {"milestone":"Entry 2", "entryTx":"0x"+"2"*64}]
+        self.save("integrity", job)
+        row, = host.receipt_feed(self.db)["inProgress"]
+        first, second = row["rulings"]
+        self.assertEqual(first["entryIssue"], reason)
+        self.assertNotIn("tx", first)
+        self.assertNotIn("result", first)
+        self.assertNotIn("entryIssue", second)
+
     def test_proven_winner_is_published_with_the_unscored_replacement(self):
         self.job["agreement"]["mode"] = "bounty"
         winner = self.job["judgments"][0]

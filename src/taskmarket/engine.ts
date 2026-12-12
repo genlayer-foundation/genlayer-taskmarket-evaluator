@@ -162,8 +162,10 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     } catch { /* Retry a delayed index or an unverified receipt without changing the jury record. */ }
   }
   const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
+  const recheckIntegrity = job.message === evidence.artifactMismatch && !job.bountyIntegrityRechecked &&
+    !job.marketAppeal && !job.nativeDispute && !job.requesterResolution && !job.settlement && !job.scenario;
   const retryBountyEligibility = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode === "bounty" &&
-    ["Submission exceeds text budget", "Unsupported submission media type"].includes(job.message ?? "");
+    (recheckIntegrity || ["Submission exceeds text budget", "Unsupported submission media type"].includes(job.message ?? ""));
   const retryClaimMedia = job.phase === "review" && beforeEvaluation && !job.bountyEntries && job.agreement.mode !== "bounty" &&
     job.message === "Unsupported submission media type" && !job.claimSourceMediaRechecked;
   const unscored = (j:Judgment) => j.bradburyPhase===3 && !!j.tx && !!j.evmTx && !j.result && !j.contract && !j.replaces;
@@ -185,7 +187,8 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
   };
   try {
     if (retryBountyEligibility || retryClaimMedia) {
-      // Only reopen old file-type holds before any evidence or jury is committed.
+      // Only reopen a collection hold before any evidence or jury is committed.
+      if (retryBountyEligibility && recheckIntegrity) job.bountyIntegrityRechecked = true;
       if (retryClaimMedia) {job.claimMediaRechecked = true; job.claimSourceMediaRechecked = true;}
       job.phase = "tracked";
       save();
@@ -382,6 +385,14 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       job.phase = "ready";
       save();
       return;
+    }
+    // Continue checking Tempo every tick. A failed payee check needs time to change.
+    // Retry the same award and idempotency key, more often near the cutoff.
+    if (!job.evaluateTx && /^Taskmarket task evaluate failed \((payee_tap_required|task_requirement_not_met)\)$/.test(job.message ?? "")) {
+      const deadline = s.contest?.deadline ?? claimSubmittedAt! + s.config.evaluationWindow * 1000;
+      const delay = Math.min(300_000, Math.max(0, (deadline - s.now) / 4));
+      const age = Date.now() - Date.parse(job.updated);
+      if (age >= 0 && age < delay) return;
     }
     if (job.evaluateTx) await p.verifySent(job.evaluateTx);
     else job.evaluateTx = await p.relay(job, "evaluate");

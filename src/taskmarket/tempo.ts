@@ -412,6 +412,25 @@ export function operationId(name: string) {
   return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join("-");
 }
 const run = promisify(execFile);
+// Keep only known classifications. The CLI's raw message can include private request details.
+export function cliFailureCode(stderr: string, evaluate: boolean): string {
+  try {
+    const e = JSON.parse(stderr);
+    const reason = e.reason ?? e.taskmarket?.reason ?? e.code;
+    if (evaluate && reason === "task_requirement_not_met") {
+      const failures = e.requirements ?? e.taskmarket?.requirements;
+      const failedTap = Array.isArray(failures) && failures.some(r =>
+        r?.id === "tap:identity:verified" && r.kind === "verifier" && r.reason === "verification_failed");
+      const payeeMessage = typeof e.error === "string" &&
+        e.error.includes("This task pays only TAP Verified wallets, and a payee is not verified now");
+      if (failedTap || payeeMessage) return "payee_tap_required";
+    }
+    if (typeof reason === "string" && /^[a-z0-9_]+$/i.test(reason)) return reason;
+    if (Number.isInteger(e.status)) return "HTTP " + e.status;
+  } catch { /* No structured CLI response. */ }
+  return "unavailable";
+}
+
 export async function cli(
   args: string[],
   key?: string,
@@ -435,15 +454,8 @@ export async function cli(
     return z.object({ ok: z.literal(true), data: z.unknown() }).parse(JSON.parse(stdout)).data;
   } catch (err) {
     // Child-process errors may contain private URLs and credentials. Expose only the operation and structured error code.
-    let code = "unavailable";
-    if (err && typeof err === "object" && "stderr" in err) {
-      try {
-        const e = JSON.parse(String(err.stderr));
-        const reason = e.reason ?? e.taskmarket?.reason ?? e.code;
-        if (typeof reason === "string" && /^[a-z0-9_]+$/i.test(reason)) code = reason;
-        else if (Number.isInteger(e.status)) code = "HTTP " + e.status;
-      } catch {}
-    }
+    const code = err && typeof err === "object" && "stderr" in err
+      ? cliFailureCode(String(err.stderr), args[0] === "task" && args[1] === "evaluate") : "unavailable";
     throw new Error("Taskmarket " + args.slice(0, 2).join(" ") + " failed (" + code + ")");
   }
 }

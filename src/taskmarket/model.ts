@@ -118,6 +118,7 @@ export const bountyEntryIssues = {
   size: "Entry exceeds the 48 KiB text limit.",
   media: "Entry contains an unsupported file type.",
   encoding: "Entry contains a file that is not valid UTF-8.",
+  checksums: "The submitted SHA-256 and Keccak-256 checksums disagree for the same file.",
 } as const;
 export type BountyEntryIssue = typeof bountyEntryIssues[keyof typeof bountyEntryIssues];
 export type Judgment = {
@@ -194,6 +195,7 @@ export type Job = {
   evidence?: Evidence;
   claimMediaRechecked?: true;
   claimSourceMediaRechecked?: true;
+  bountyIntegrityRechecked?: true;
   workerStake?: {units:string; penaltyTo:"requester"|"protocol"};
   postedDescriptionHash?: Hash;
   project?: ProjectBinding;

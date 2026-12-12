@@ -20,6 +20,7 @@ import { verifiedPosting } from "./tempo.js";
 import { matchesTaskDescription } from "./description.js";
 
 export class SourceNotFound extends Error {}
+export const artifactMismatch = "Downloaded artifact differs from the submitted bytes";
 const MAX_TEXT = 48 * 1024;
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 async function bytes(url: URL, limit: number) {
@@ -236,26 +237,33 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   const files: Evidence["files"] = [];
   for (const [i,e] of entries.entries()) {
     const a = artifacts[i];
-    const link = z
-      .object({ previewUrl: z.string() })
-      .parse(await json(job.id + "/artifacts/" + a.id + "/preview"));
-    const data = await bytes(previewLocation(link.previewUrl), e.sizeBytes);
-    if (
-      data.length !== e.sizeBytes ||
-      keccak256(data) !== e.keccak256Hash ||
-      sha256(data).slice(2) !== e.sha256Hash.replace(/^0x/, "").toLowerCase()
-    )
-      throw new Review("Downloaded artifact differs from the submitted bytes");
+    const download = async () => {
+      const link = z.object({ previewUrl: z.string() })
+        .parse(await json(job.id + "/artifacts/" + a.id + "/preview"));
+      return bytes(previewLocation(link.previewUrl), e.sizeBytes);
+    };
+    const data = await download();
+    const matchesKeccak = keccak256(data) === e.keccak256Hash;
+    const matchesSha = sha256(data).slice(2) === e.sha256Hash.replace(/^0x/, "").toLowerCase();
+    if (data.length !== e.sizeBytes) throw new Review(artifactMismatch);
+    if (!matchesKeccak || !matchesSha) {
+      // Only a matching digest in the verified onchain manifest binds these bytes.
+      // A stale preview, two failed hashes or a failed second read cannot exclude a worker.
+      if (job.agreement.mode !== "bounty" || matchesKeccak === matchesSha || !data.equals(await download()))
+        throw new Review(artifactMismatch);
+      entryIssue = bountyEntryIssues.checksums;
+      continue; // Never send these bytes to a jury. Verify any remaining files.
+    }
     let text: string;
     try {
       text = textDecoder.decode(data);
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
-      entryIssue = bountyEntryIssues.encoding;
+      entryIssue ??= bountyEntryIssues.encoding;
       continue; // Check the remaining artifact receipts and bytes before recording an exclusion.
     }
     if ((job.researchPolicy || genericText(e) || pythonSource(e)) && /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
-      entryIssue = bountyEntryIssues.media;
+      entryIssue ??= bountyEntryIssues.media;
       continue;
     }
     files.push({ name: e.fileName, keccak256: e.keccak256Hash, text });

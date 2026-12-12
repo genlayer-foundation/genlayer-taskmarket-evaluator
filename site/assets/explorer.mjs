@@ -237,6 +237,9 @@ function render() {
       continue;
     }
     const snapshot = row.active && live.get(caseKey(row));
+    const delivery = row.pendingDelivery ? live.get(caseKey(row)) : undefined;
+    const matchesDecision = delivery && delivery.evaluatorVerdict === row.verdict &&
+      (!row.winningEntry || delivery.bounty?.winningEntry === row.winningEntry);
     const ms = milestones(row, snapshot || undefined);
     const final = caseOutcome({milestones:ms, evaluatorVerdict:snapshot?.evaluatorVerdict,
       bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, row.verdict);
@@ -244,7 +247,7 @@ function render() {
     const stage = final || juryStage(snapshot?.phase || row.phase, ms, submissionClosedAt);
     const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed"].includes(stage);
     if (!decision || decision === stage || (decision === "in_progress" && inProgress))
-      visible.push({row, stage, ms, inProgress, submissionClosedAt, note:deliveryNote(snapshot),
+      visible.push({row, stage, ms, inProgress, submissionClosedAt, note:deliveryNote(matchesDecision ? delivery : snapshot),
         stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
   }
   clear.hidden = !["q","venue","network","verdict","case"].some(k => params.get(k));
@@ -292,7 +295,9 @@ async function readIndex() {
     if (!Array.isArray(entries)) throw Error();
     for (const row of entries) {
       if (validRecord(row, group)) {
-        rows.push({...row, unavailable:false, active:group === "inProgress"});
+        const pendingDelivery = group === "unsettled" && ["approve","partial","reject"].includes(row.verdict) &&
+          !row.marketAppeal && !row.nativeDispute;
+        rows.push({...row, unavailable:false, active:group === "inProgress", pendingDelivery});
       } else if (group === "inProgress" && validIdentity(row) && row.mode === "bounty" && row.phase === "settled") {
         settlements.push(row);
       } else {
@@ -328,7 +333,7 @@ async function readIndex() {
   }
   incomplete = partial;
   cases = rows.sort((a,b) => Date.parse(b.completedAt || b.updatedAt) - Date.parse(a.completedAt || a.updatedAt));
-  const active = new Set(cases.filter(r => r.active).map(caseKey));
+  const active = new Set(cases.filter(r => r.active || r.pendingDelivery).map(caseKey));
   for (const key of live.keys()) if (!active.has(key)) live.delete(key);
   for (const key of nextLiveCheck.keys()) if (!active.has(key)) nextLiveCheck.delete(key);
   for (const key of staleLive) if (!active.has(key)) staleLive.delete(key);
@@ -365,7 +370,7 @@ async function refresh() {
     }
     retry.hidden = true;
     render();
-    await Promise.all(cases.filter(r => r.active && withinScope(r)).map(readLive));
+    await Promise.all(cases.filter(r => (r.active || r.pendingDelivery) && withinScope(r)).map(readLive));
     render();
   } catch {
     lastRender = undefined;

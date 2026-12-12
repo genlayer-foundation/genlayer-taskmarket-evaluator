@@ -6,10 +6,10 @@ import { advance, advanceJobs, type Ports } from "./engine.js";
 import { CaseNotices } from "./notices.js";
 import { example, fixtureAddress, runExample, simulation, type Scenario } from "./demo.js";
 import { Journal, publicJob } from "./store.js";
-import { agreementSchema, bountyMode, bountyEntryIssues, decide, digest, type Job } from "./model.js";
+import { agreementSchema, bountyMode, bountyEntryIssues, decide, digest, Review, type Job } from "./model.js";
 import { previewLocation } from "./evidence.js";
 import { encodeEventTopics, encodeAbiParameters, parseAbi, zeroAddress, zeroHash, type Log } from "viem";
-import { operationId, verifySettlement, verifyRequesterRejection } from "./tempo.js";
+import { cliFailureCode, operationId, verifySettlement, verifyRequesterRejection } from "./tempo.js";
 import { diamond } from "./model.js";
 
 let dir: string, db: Journal;
@@ -33,6 +33,35 @@ function harness(scenario: Scenario = "approval") {
   return { ...sim, get, tick };
 }
 describe("Taskmarket worker", () => {
+  it("classifies a failed payout check without exposing CLI diagnostics or blaming TAP outages on a worker",()=>{
+    const failure = (reason:string) => JSON.stringify({reason:"task_requirement_not_met",
+      requirements:[{kind:"verifier",id:"tap:identity:verified",reason,message:"private data"}]});
+    expect(cliFailureCode(failure("verification_failed"),true)).toBe("payee_tap_required");
+    expect(cliFailureCode(failure("verifier_unavailable"),true)).toBe("task_requirement_not_met");
+    expect(cliFailureCode(failure("verification_failed"),false)).toBe("task_requirement_not_met");
+    expect(cliFailureCode(JSON.stringify({reason:"task_requirement_not_met",
+      error:"This task pays only TAP Verified wallets, and a payee is not verified now"}),true)).toBe("payee_tap_required");
+    expect(cliFailureCode("private data",true)).toBe("unavailable");
+  });
+  it("paces failed payee checks across restarts without changing the award or delaying Tempo reconciliation",async()=>{
+    const h=harness();
+    for (let i=0;i<5 && !h.get().decision;i++) await h.tick();
+    const decision=h.get().decision;
+    expect(decision?.verdict).toBe("approve");
+    const relay=vi.spyOn(h.p,"relay").mockRejectedValueOnce(new Error("Taskmarket task evaluate failed (payee_tap_required)"));
+    await h.tick();
+    expect(h.get().phase).toBe("ready");
+    db.close(); db=new Journal(join(dir,"journal"));
+    const state=vi.spyOn(h.p,"state");
+    await h.tick();
+    expect(state).toHaveBeenCalled();
+    expect(relay).toHaveBeenCalledTimes(1);
+    const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+301000);
+    try { await h.tick(); } finally {clock.mockRestore();}
+    expect(relay).toHaveBeenCalledTimes(2);
+    expect(relay.mock.calls[1][0].decision).toEqual(decision);
+    expect(h.counts().writes).toBe(1);
+  });
   it.each(["Finalized consensus did not accept the ruling","Finalized deployment did not execute successfully"])(
     "rechecks the live deadline on a claim held for %s", async reason => {
     const h=harness();
@@ -285,20 +314,36 @@ describe("Taskmarket worker", () => {
     expect(h.get().phase).toBe("review");
     expect(collect).toHaveBeenCalledTimes(1);
   });
+  it("rechecks an untouched bounty integrity hold once and keeps ambiguous mismatches on hold",async()=>{
+    const h = harness(), job = h.get();
+    job.agreement.mode = "bounty";
+    job.phase = "review";
+    job.message = "Downloaded artifact differs from the submitted bytes";
+    db.save(job);
+    Object.assign(h.s.task,{mode:bountyMode,worker:zeroAddress,deliverable:zeroHash,status:0,expiryTime:1n});
+    h.s.now=2000;
+    h.s.contest={count:1n,deadline:200000,block:50n};
+    h.p.collectBounty = vi.fn().mockRejectedValue(new Review(job.message));
+    await h.tick(); await h.tick();
+    expect(h.p.collectBounty).toHaveBeenCalledTimes(1);
+    expect(h.get()).toMatchObject({phase:"review",bountyIntegrityRechecked:true,judgments:[]});
+    expect(h.counts()).toEqual({deployments:0,writes:0,finalizations:0});
+  });
   it.each([false,true])("settles a bounty after durable per-entry exclusions (all ineligible: %s)", async allIneligible => {
     const h = harness();
     const job = h.get();
     job.agreement.mode = "bounty";
     // Existing holds from the old collector can only reopen through fresh verification.
     job.phase = "review";
-    job.message = "Unsupported submission media type";
+    job.message = allIneligible ? "Unsupported submission media type" : "Downloaded artifact differs from the submitted bytes";
     db.save(job);
     Object.assign(h.s.task, {mode:bountyMode, worker:zeroAddress, deliverable:zeroHash, status:0, expiryTime:1n});
     h.s.now = 2000;
     h.s.contest = {count:2n, deadline:200000, block:50n};
     const eligible = await h.p.collect(job, {requester:h.s.task.requester,worker:fixtureAddress("5"),
       evaluator:h.p.wallet,deliverable:digest("valid")}, async () => 1n);
-    const invalid = {...eligible, worker:fixtureAddress("6"), submitTx:digest("invalid"), files:[], entryIssue:bountyEntryIssues.media};
+    const issue = allIneligible ? bountyEntryIssues.media : bountyEntryIssues.checksums;
+    const invalid = {...eligible, worker:fixtureAddress("6"), submitTx:digest("invalid"), files:[], entryIssue:issue};
     h.p.collectBounty = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(
       [invalid, allIneligible ? {...eligible,files:[],entryIssue:bountyEntryIssues.encoding} : eligible]);
     const io = { publish:vi.fn().mockResolvedValue(undefined), send:vi.fn().mockResolvedValue("no-inbox"), id:vi.fn(), observe:vi.fn(),
@@ -306,7 +351,7 @@ describe("Taskmarket worker", () => {
     await h.tick(); // Retryable outage during legacy hold recovery.
     expect(h.get()).toMatchObject({phase:"tracked", message:"offline"});
     await h.tick();
-    expect(h.get()).toMatchObject({phase:"evaluating", judgments:[{entryIssue:bountyEntryIssues.media},{}]});
+    expect(h.get()).toMatchObject({phase:"evaluating", judgments:[{entryIssue:issue},{}]});
     db.close(); db = new Journal(join(dir,"journal"));
     const notices = new CaseNotices(db,io);
     h.p.casePublished = j => notices.casePublished(j);
@@ -316,7 +361,7 @@ describe("Taskmarket worker", () => {
     else expect(h.get().decision).toBeUndefined();
     await notices.update(h.get()); await notices.drain();
     expect(io.publish.mock.lastCall?.[0].milestones[0]).toMatchObject({entryTx:invalid.submitTx,
-      status:"Ineligible entry", entryIssue:bountyEntryIssues.media});
+      status:"Ineligible entry", entryIssue:issue});
     for (let i=0; i<5 && !h.get().evaluateTx; i++) await h.tick();
     const decided = h.get();
     expect(decided.decision).toMatchObject(allIneligible

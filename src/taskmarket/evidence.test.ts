@@ -33,7 +33,7 @@ const task = {
   hooks: [],
   platformFeeBps: 0,
 };
-function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "offline", description = task.description, mode = "claim",
+function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "offline" | "sha" | "keccak", description = task.description, mode = "claim",
   policy?: keyof typeof bountyEntryIssues, generic?: {name:string; bytes?:Uint8Array}) {
   const contents = "A public guide.";
   const file = generic?.bytes ?? (policy === "encoding" ? Uint8Array.of(255) : stringToBytes(contents));
@@ -41,8 +41,8 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "
     fileName: generic?.name ?? "guide.md",
     mimeType: generic ? "application/octet-stream; charset=utf-8" : policy === "media" ? "image/png" : "text/markdown",
     sizeBytes: policy === "size" ? 48*1024+1 : file.length,
-    sha256Hash: sha256(file),
-    keccak256Hash: keccak256(file),
+    sha256Hash: tamper === "sha" ? digest("wrong sha") : sha256(file),
+    keccak256Hash: tamper === "keccak" ? digest("wrong keccak") : keccak256(file),
     displayOrder: 0,
   };
   const manifest = JSON.stringify({ version: "taskmarket-artifacts-v1", artifacts: [item] });
@@ -114,6 +114,36 @@ describe("public evidence", () => {
     expect(verify).toHaveBeenCalledWith(fixture.submitTx,worker,fixture.source.deliverable);
     expect(entry).toMatchObject({worker, files:[], submitBlock:"34", entryIssue:bountyEntryIssues[issue]});
     expect(digest(entry.manifest)).toBe(fixture.source.deliverable);
+  });
+  it.each(["keccak","sha"] as const)("isolates a contradictory %s only on a second identical download for a bounty", async bad => {
+    const bounty = {...agreement, mode:"bounty" as const};
+    const fixture = publicData(bad, taskDescription(bounty), "bounty");
+    const verify = vi.fn().mockResolvedValue(34n);
+    const [entry] = await collectBounty({id,agreement:bounty} as Job,requester,evaluator,1n,verify,async()=>false);
+    expect(verify).toHaveBeenCalledWith(fixture.submitTx,worker,fixture.source.deliverable);
+    expect(entry).toMatchObject({files:[],entryIssue:bountyEntryIssues.checksums,submitTx:fixture.submitTx});
+    expect(digest(entry.manifest)).toBe(fixture.source.deliverable);
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/preview?"))).toHaveLength(2);
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/guide"))).toHaveLength(2);
+    const claim = publicData(bad);
+    await expect(collectEvidence({id,agreement} as Job,claim.source,async()=>34n)).rejects.toThrow("submitted bytes");
+  });
+  it.each(["offline","changed","short"] as const)("does not exclude a worker on a %s preview", async failure => {
+    const bounty = {...agreement, mode:"bounty" as const};
+    publicData("keccak", taskDescription(bounty), "bounty");
+    const original = fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch",async (url:URL) => {
+      if (url.pathname === "/guide") {
+        reads++;
+        if (failure === "short") return new Response("short");
+        if (reads === 2) return failure === "offline" ? new Response("",{status:503}) : new Response("B public guide.");
+      }
+      return original(url);
+    });
+    await expect(collectBounty({id,agreement:bounty} as Job,requester,evaluator,1n,async()=>34n,async()=>false))
+      .rejects.toThrow(failure === "offline" ? "503" : "submitted bytes");
+    expect(reads).toBe(failure === "short" ? 1 : 2);
   });
   it("preserves integrity holds and retries outages before classifying a bounty entry", async () => {
     const bounty = {...agreement, mode:"bounty" as const};

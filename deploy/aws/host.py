@@ -67,7 +67,8 @@ def valid_jury_fields(item):
 
 
 BOUNTY_ENTRY_ISSUES = {"Entry exceeds the 48 KiB text limit.", "Entry contains an unsupported file type.",
-                      "Entry contains a file that is not valid UTF-8."}
+                      "Entry contains a file that is not valid UTF-8.",
+                      "The submitted SHA-256 and Keccak-256 checksums disagree for the same file."}
 
 TRANSFER_ROLES = {"worker", "buyer_refund", "project_refund", "evaluator_fee", "returned_evaluator_fee", "worker_rejection_fee",
                   "worker_stake_return", "worker_stake_forfeit"}

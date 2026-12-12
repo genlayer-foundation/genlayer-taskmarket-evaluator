@@ -40,6 +40,8 @@ export function publicCasePhase(job: Pick<Job, "phase" | "decision" | "evaluateT
     case "payment_rejected": case "payment_preflight_rejected": case "payment_landed_action_refused":
       return "verdict_fee_check";
     case "recipient_receive_policy_blocked": return "award_restricted";
+    case "payee_tap_required": return "award_tap_required";
+    case "task_requirement_not_met": return "verdict_requirement_unmet";
     case "invalid_input": case "HTTP 400": case "HTTP 422": return "verdict_not_accepted";
     case "rate_limited": case "HTTP 429": return "verdict_rate_limited";
     default: return "verdict_retrying";

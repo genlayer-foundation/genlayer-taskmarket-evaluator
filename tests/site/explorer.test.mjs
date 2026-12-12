@@ -10,6 +10,30 @@ function element(tag) {
 }
 afterEach(()=>{ vi.unstubAllGlobals(); vi.resetModules(); });
 
+it("shows the payment blocker on a decided, unsettled bounty only for its actual winning entry",async()=>{
+  const h=n=>"0x"+n.repeat(64);
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:h("1"),brief:"Summary",verdict:"approve",winningEntry:h("2"),rewardUnits:"1000000",updatedAt:"2026-12-12T00:00:00Z",
+    rulings:[{milestone:"Entry 1",rubric:"Write a summary",priceUnits:"1000000",entryTx:h("2"),tx:h("3"),result:"approve",reason:"Passed"}]};
+  const live={network:row.network,id:row.id,phase:"award_tap_required",evaluatorVerdict:"approve",
+    bounty:{winningEntry:h("2")},milestones:[]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:""});
+  let refresh;
+  vi.stubGlobal("setInterval",fn=>{refresh=fn;});
+  vi.stubGlobal("fetch",async url=>({ok:true,json:async()=>url==="/completed.json" ?
+    {version:1,evaluations:[],unsettled:[row]} : live}));
+  await import("../../site/assets/explorer.mjs");
+  const contents=()=>JSON.stringify(roots.get("#records"));
+  await vi.waitFor(()=>expect(contents()).toContain("TAP Verified"));
+  expect(contents()).toContain("Payment is unconfirmed");
+  expect(contents()).toContain("Approved");
+  live.bounty.winningEntry=h("4");
+  await refresh();
+  expect(contents()).not.toContain("TAP Verified");
+});
+
 it("links each completed, legacy, live and bounty card to exactly one network-specific jury record", async ()=>{
   const hash=n=>"0x"+n.repeat(64), stamp="2026-11-29T00:00:00Z";
   const ruling={milestone:"Delivery",rubric:"Read the guide",priceUnits:"10",tx:hash("1"),result:"approve",reason:"Passed"};
