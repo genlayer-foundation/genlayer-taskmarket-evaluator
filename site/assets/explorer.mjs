@@ -1,7 +1,7 @@
 import {settledBounty} from "./settled-bounty.mjs";
 import {eligibilityReasons} from "./eligibility-reasons.mjs";
 import {renderSettlement} from "./settlement.mjs";
-import {displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 
 const form = document.querySelector("#filters");
 const statusLine = document.querySelector("#status");
@@ -109,7 +109,7 @@ function milestones(row, snapshot) {
   });
 }
 
-function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedAt) {
+function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedAt, note) {
   const network = networks[row.network], key = caseKey(row);
   const card = element("article", undefined, "case");
   card.dataset.key = key;
@@ -128,6 +128,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     row.brief.slice(0,157).replace(/\s+\S*$/, "") + "…";
   const decision = stage === "provisional" && ms.length === 1 ? milestoneLabel(ms[0]) : juryLabels[stage];
   card.append(meta, element("h2", decision), element("p", headline, "case-brief"));
+  if (note) card.append(element("p", note));
   if (stage === "enrolled" || stage === "submitted" || stage === "entries_open") {
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
@@ -243,7 +244,8 @@ function render() {
     const stage = final || juryStage(snapshot?.phase || row.phase, ms, submissionClosedAt);
     const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed"].includes(stage);
     if (!decision || decision === stage || (decision === "in_progress" && inProgress))
-      visible.push({row, stage, ms, inProgress, submissionClosedAt, stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
+      visible.push({row, stage, ms, inProgress, submissionClosedAt, note:deliveryNote(snapshot),
+        stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
   }
   clear.hidden = !["q","venue","network","verdict","case"].some(k => params.get(k));
   const signature = JSON.stringify([params.toString(), incomplete, visible]);
@@ -253,9 +255,9 @@ function render() {
   statusLine.textContent = visible.length ? visible.length + (visible.length === 1 ? " record" : " records") :
     clear.hidden ? "No enrolled cases yet." : "No cases match these filters.";
   if (incomplete) statusLine.textContent += " Some case summaries are temporarily unavailable.";
-  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale, submissionClosedAt}) =>
+  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale, submissionClosedAt, note}) =>
     row.unavailable ? unavailableCard(row) : row.reasonCode ? postingCard(row) :
-      caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)), submissionClosedAt)));
+      caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)), submissionClosedAt, note)));
 }
 
 function filter() {

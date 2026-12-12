@@ -1,5 +1,5 @@
 import {renderSettlement} from "./settlement.mjs";
-import {displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
 const query = new URLSearchParams(location.search);
@@ -25,6 +25,8 @@ function render(data) {
   last = content;
   const expanded = new Set(Array.from(list.querySelectorAll("details[data-jury-group][open]"), d => d.dataset.juryGroup));
   list.replaceChildren();
+  const note = deliveryNote(data);
+  if (note) list.append(el("p", note));
   if (stage === "awaiting_buyer") list.append(el("p", missedSubmissionText(data.submissionClosedAt)));
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
   if (data.bounty?.winner) list.append(el("p","Winning worker · " + data.bounty.winner));

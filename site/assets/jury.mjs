@@ -69,6 +69,28 @@ export function displayCase(record, responseDate) {
   return record;
 }
 
+const delivery = {
+  ready: "The jury has decided. Internet Court is waiting for confirmation from Taskmarket.",
+  verdict_receipt_pending: "The verdict transaction was submitted. Internet Court is checking for confirmation on Tempo.",
+  verdict_processing: "Taskmarket is still processing the verdict request.",
+  verdict_reconciliation: "Taskmarket reported an earlier request for this verdict. Its outcome is still unconfirmed.",
+  verdict_fee_check: "Taskmarket reported a problem with the verdict submission fee.",
+  award_restricted: "Taskmarket reported a transfer restriction.",
+  verdict_not_accepted: "Taskmarket did not accept the verdict request. Internet Court will retry the same decision.",
+  verdict_rate_limited: "Taskmarket limited requests. Internet Court will retry the same decision.",
+  verdict_retrying: "Internet Court is retrying delivery of the verdict to Taskmarket."
+};
+
+export function deliveryNote(record) {
+  if (!record || record.settlement || record.marketAppeal || record.nativeDispute) return;
+  if (record.evaluatorVerdict && Object.hasOwn(delivery, record.phase))
+    return delivery[record.phase] + " Payment is unconfirmed.";
+  if (record.phase === "review" && record.bounty && !record.evaluatorVerdict && !record.bounty.verdict && !record.bounty.winner &&
+      record.milestones?.some(m => m.originalJury && m.status === "Finalized" && !m.result &&
+        !m.juryStale && !m.refreshPending && m.rounds?.at(-1)?.result === 2))
+    return "A replacement jury closed without a score. Internet Court cannot count a missing score as zero. No winner has been confirmed.";
+}
+
 export function juryStage(phase, milestones, submissionClosedAt) {
   if (phase === "tracked" && Number.isSafeInteger(submissionClosedAt) && submissionClosedAt > 0 &&
       milestones.every(m => !m.tx)) return "awaiting_buyer";

@@ -2,12 +2,43 @@ import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CaseNotices, type LiveCase } from "./notices.js";
+import { CaseNotices, publicCasePhase, type LiveCase } from "./notices.js";
 import { Journal } from "./store.js";
 import type { Job } from "./model.js";
 import type { LiveRuling } from "./bradbury.js";
 
 describe("participant appeal notices", () => {
+  it("only publishes fixed delivery phases and keeps the original decision and journal intact", async () => {
+    const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+    job.phase = "ready";
+    delete job.evaluateTx;
+    delete job.settlement;
+    const decision = structuredClone(job.decision);
+    for (const [reason, phase] of [
+      ["intent_in_flight","verdict_processing"], ["idempotency_key_reused","verdict_reconciliation"],
+      ["payment_preflight_rejected","verdict_fee_check"], ["recipient_receive_policy_blocked","award_restricted"],
+      ["invalid_input","verdict_not_accepted"], ["HTTP 429","verdict_rate_limited"],
+      ["unknown_private_code","verdict_retrying"], ["https://private.example.com/","ready"],
+    ]) {
+      job.message = "Taskmarket task evaluate failed (" + reason + ")";
+      expect(publicCasePhase(job)).toBe(phase);
+      expect(publicCasePhase({...job,phase:"settled"})).toBe("settled");
+      expect(publicCasePhase({...job,evaluateTx:job.id})).toBe("verdict_receipt_pending");
+    }
+    const db = new Journal(":memory:");
+    try {
+      const io = {base:"https://court.example", now:Date.now, id:vi.fn(), reasons:vi.fn(), send:vi.fn(),
+        observe:vi.fn(async () => ({status:"Finalized"})), publish:vi.fn(async (_record:LiveCase) => {})};
+      const notices = new CaseNotices(db,io);
+      job.message = "Taskmarket task evaluate failed (unknown_private_code)";
+      await notices.update(job);
+      await notices.drain();
+      const published = io.publish.mock.lastCall![0];
+      expect(published).toMatchObject({phase:"verdict_retrying", evaluatorVerdict:decision!.verdict});
+      expect(JSON.stringify(published)).not.toContain("unknown_private_code");
+      expect(job).toMatchObject({phase:"ready",decision});
+    } finally { db.close(); }
+  });
   it("publishes a 71-entry bounty while delivering its invitations one at a time", async () => {
     const root = mkdtempSync(join(tmpdir(),"court-large-bounty-")), db = new Journal(join(root,"state"));
     try {

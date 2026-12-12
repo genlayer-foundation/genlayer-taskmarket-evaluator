@@ -26,6 +26,26 @@ function participants(job: Job) {
 }
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 
+// Describe delivery separately from the jury decision. Only fixed public
+// phases can leave the worker. Never publish journal messages or CLI output.
+export function publicCasePhase(job: Pick<Job, "phase" | "decision" | "evaluateTx" | "message">) {
+  if (job.phase !== "ready" || !job.decision) return job.phase;
+  if (job.evaluateTx) return "verdict_receipt_pending";
+  const reason = /^Taskmarket task evaluate failed \(([a-z_]+|HTTP \d{3})\)$/.exec(job.message ?? "")?.[1];
+  if (!reason) return "ready";
+  switch (reason) {
+    case "intent_in_flight": case "intent_completion_deferred": return "verdict_processing";
+    case "idempotency_key_reused": case "idempotency_key_conflict": case "idempotency_key_payload_mismatch":
+      return "verdict_reconciliation";
+    case "payment_rejected": case "payment_preflight_rejected": case "payment_landed_action_refused":
+      return "verdict_fee_check";
+    case "recipient_receive_policy_blocked": return "award_restricted";
+    case "invalid_input": case "HTTP 400": case "HTTP 422": return "verdict_not_accepted";
+    case "rate_limited": case "HTTP 429": return "verdict_rate_limited";
+    default: return "verdict_retrying";
+  }
+}
+
 export function noticeIO(): IO {
   const base = new URL(process.env.TASKMARKET_PUBLIC_URL ?? "https://taskmarket.internetcourt.org").origin;
   const mailboxes = new Map<Address, string>();
@@ -218,7 +238,7 @@ export class CaseNotices {
       milestone: m.id, webDomains: faucetDomains ?? m.webDomains,
       status: submissionClosedAt ? "No submission received" : job.phase === "window_closed" || job.message === "Evaluation deadline passed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
     }));
-    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: job.phase, submissionClosedAt, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
+    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: publicCasePhase(job), submissionClosedAt, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,
         winningEntry:job.decision?.winningEntry, winner:job.decision?.verdict === "approve" ? job.decision.worker : undefined}}) };
     const body = JSON.stringify(record);

@@ -1,11 +1,24 @@
 import { describe, it, expect, vi } from "vitest";
-import { caseOutcome, displayCase, juryLabels, juryStage, missedSubmissionText } from "../../site/assets/jury.mjs";
+import { caseOutcome, deliveryNote, displayCase, juryLabels, juryStage, missedSubmissionText } from "../../site/assets/jury.mjs";
 import { renderSettlement } from "../../site/assets/settlement.mjs";
 
 const milestone = verdict => ({ status:"Finalized", result:{verdict} });
 const mixed = [milestone("approve"), milestone("reject")];
 
 describe("case and explorer verdicts", () => {
+  it("distinguishes a pending verdict delivery from an incomplete ranking", () => {
+    const pending = {phase:"verdict_processing",evaluatorVerdict:"approve",milestones:mixed};
+    expect(caseOutcome(pending)).toBe("approve");
+    expect(deliveryNote(pending)).toContain("Payment is unconfirmed");
+    for (const change of [{settlement:{}},{marketAppeal:{}},{phase:"settled"},{phase:"unknown"},{phase:"toString"}])
+      expect(deliveryNote({...pending,...change})).toBeUndefined();
+    const entry = {originalJury:"previous",status:"Finalized",rounds:[{result:2}]};
+    const held = {phase:"review",bounty:{},milestones:[entry,...mixed]};
+    expect(deliveryNote(held)).toContain("missing score");
+    expect(deliveryNote({...held,phase:"window_closed"})).toBeUndefined();
+    for (const change of [{juryStale:true},{refreshPending:true},{result:{verdict:"reject"}},{originalJury:undefined}])
+      expect(deliveryNote({...held,milestones:[{...entry,...change}]})).toBeUndefined();
+  });
   it("shows a held bounty past its deadline without inferring any escrow outcome", () => {
     const deadline = Date.parse("2026-12-11T13:18:28Z");
     const record = {phase:"review", bounty:{deadline}, milestones:mixed};
