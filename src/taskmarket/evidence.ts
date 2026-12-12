@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { keccak256, sha256 } from "viem";
 import { z } from "zod";
 import {
@@ -84,6 +85,8 @@ export async function indexedClaimPayment(id: string) {
   if (task.id !== id || task.chainId !== chainId || task.status !== "completed" || task.awards?.length !== 1) return;
   return hash.parse(task.awards[0].settlementTxHash);
 }
+const artifactId = z.object({ id: z.string().uuid(), displayOrder: z.number().int() });
+const indexedFile = artifactId.extend({ kind: z.literal("file").optional(), keccak256Hash: hash });
 const subSchema = z.object({
   id: z.string().uuid(),
   taskId: hash,
@@ -91,26 +94,56 @@ const subSchema = z.object({
   rejectedAt: z.string().nullable(),
   submitTxHash: hash,
   deliverableHash: hash,
-  artifacts: z.array(
-    z.object({ id: z.string().uuid(), displayOrder: z.number().int(), keccak256Hash: hash }),
-  ),
+  artifacts: z.array(z.union([
+    indexedFile.passthrough(),
+    artifactId.extend({ kind: z.literal("web_link") }).passthrough(),
+  ])),
+});
+const sha256Hash = z.string().regex(/^(0x)?[a-f0-9]{64}$/i);
+const fileSchema = z.object({
+  fileName: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int().positive(),
+  sha256Hash,
+  keccak256Hash: hash,
+  displayOrder: z.number().int(),
 });
 const manifestSchema = z.object({
   version: z.literal("taskmarket-artifacts-v1"),
-  artifacts: z
-    .array(
-      z.object({
-        fileName: z.string(),
-        mimeType: z.string(),
-        sizeBytes: z.number().int().positive(),
-        sha256Hash: z.string().regex(/^(0x)?[a-f0-9]{64}$/i),
-        keccak256Hash: hash,
-        displayOrder: z.number().int(),
-      }),
-    )
-    .min(1)
-    .max(12),
+  artifacts: z.array(fileSchema).min(1).max(12),
 });
+const v2Item = z.discriminatedUnion("kind", [
+  fileSchema.extend({ kind: z.literal("file"), role: z.string(), mediaKind: z.string() }),
+  z.object({
+    kind: z.literal("web_link"), role: z.string(), displayOrder: z.number().int(),
+    details: z.object({ url: z.string().url(), host: z.string(), captures: z.array(sha256Hash) }).strict(),
+  }),
+]);
+const v2Manifest = z.object({
+  version: z.literal("taskmarket-artifacts-v2"),
+  artifacts: z.array(v2Item).min(1).max(12),
+});
+
+// The v2 manifest commits to link metadata and separate capture files.
+// Check every index row before applying the existing per-entry file limits.
+function v2Files(raw: unknown, index: z.infer<typeof subSchema>["artifacts"]) {
+  const { artifacts } = v2Manifest.parse(raw);
+  const mismatch = "Public artifact index differs from the submitted manifest";
+  if (index.length !== artifacts.length || new Set(index.map(a => a.id)).size !== index.length ||
+      new Set(artifacts.map(a => a.displayOrder)).size !== artifacts.length)
+    throw new Review(mismatch);
+  for (const item of artifacts) {
+    const row = index.find(a => a.displayOrder === item.displayOrder);
+    if (!row || !isDeepStrictEqual(v2Item.parse(row), item)) throw new Review(mismatch);
+    if (item.kind === "web_link") {
+      const captures = index.filter(a => a.kind === "file" && a.captureOf === row.id).map(a => a.sha256Hash);
+      if (!isDeepStrictEqual(captures.sort(), [...item.details.captures].sort())) throw new Review(mismatch);
+    } else if (row.captureOf != null && !index.some(a => a.kind === "web_link" && a.id === row.captureOf)) {
+      throw new Review(mismatch);
+    }
+  }
+  return artifacts.filter(a => a.kind === "file");
+}
 export function previewLocation(raw: string) {
   const u = new URL(raw);
   if (
@@ -197,7 +230,11 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   const raw = await bytes(endpoint(job.id + "/submissions/" + sub.id + "/manifest"), 32000);
   if (keccak256(raw) !== source.deliverable) throw new Review("Manifest differs from Tempo commitment");
   const manifest = textDecoder.decode(raw);
-  const entries = manifestSchema.parse(JSON.parse(manifest)).artifacts;
+  const parsed = JSON.parse(manifest);
+  const v2 = job.agreement.mode === "bounty" && parsed?.version === "taskmarket-artifacts-v2";
+  if (!v2 && sub.artifacts.some(a => a.kind === "web_link"))
+    throw new Error("Unsupported web link in submission index");
+  const entries = v2 ? v2Files(parsed, sub.artifacts) : manifestSchema.parse(parsed).artifacts;
   const evidence: Omit<Evidence,"files"> = {
     chainId,
     diamond,
@@ -213,11 +250,11 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     manifest,
   };
   const artifacts = entries.map(e => {
-    const a = sub.artifacts.find(x => x.displayOrder === e.displayOrder && x.keccak256Hash === e.keccak256Hash);
+    const a = sub.artifacts.find(x => x.kind !== "web_link" && x.displayOrder === e.displayOrder && x.keccak256Hash === e.keccak256Hash);
     if (!a) throw new Review("Artifact missing from the submitted manifest");
     return a;
   });
-  if (job.agreement.mode === "bounty" && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
+  if (!v2 && job.agreement.mode === "bounty" && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
     throw new Review("Public artifact index differs from the submitted manifest");
   let entryIssue: BountyEntryIssue | undefined;
   if (entries.reduce((sum, e) => sum + e.sizeBytes, 0) > MAX_TEXT) entryIssue = bountyEntryIssues.size;
@@ -234,6 +271,9 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     entryIssue = bountyEntryIssues.media;
   // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
   if (entryIssue) return {...evidence, files:[], entryIssue};
+  // Keep unsupported link evidence retryable. Never send partial evidence to a jury.
+  if (v2 && entries.length !== sub.artifacts.length)
+    throw new Error("Submission contains an unsupported standalone web link");
   const files: Evidence["files"] = [];
   for (const [i,e] of entries.entries()) {
     const a = artifacts[i];

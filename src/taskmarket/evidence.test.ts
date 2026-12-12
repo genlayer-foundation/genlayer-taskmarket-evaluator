@@ -73,7 +73,74 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "
   );
   return { source, submitTx, contents };
 }
+function capturedLink(change: "none" | "small" | "linkOnly" | "fileOnly" | "link" | "capture" |
+  "missing" | "duplicate" | "hash" | "size" | "manifest" | "version" | "noHash" = "none", mode = "bounty") {
+  const job = {id,agreement: {...agreement,mode}} as Job;
+  const description = taskDescription(job.agreement);
+  const {source,submitTx} = publicData("none",description,mode);
+  const original = fetch;
+  const contents = stringToBytes("A public guide.");
+  const file = {kind:"file", role:"attachment", displayOrder:0, mimeType:"text/plain", mediaKind:"text",
+    fileName:"guide.txt", sizeBytes:contents.length, sha256Hash:sha256(contents).slice(2), keccak256Hash:keccak256(contents)};
+  const capture = {...file, displayOrder:1, mimeType:"image/png", mediaKind:"image", fileName:"capture.png",
+    sizeBytes:change === "small" ? 500 : 157847, sha256Hash:digest("png").slice(2), keccak256Hash:digest("capture")};
+  const details = {url:"https://example.org/source",host:"example.org",captures:change === "linkOnly" ? [] : [capture.sha256Hash]};
+  const link = {kind:"web_link", role:"attachment", displayOrder:2, details};
+  const captureId = "8d04ab92-d7ee-4449-8c99-0c96114c38a1";
+  const linkId = "cdf52bd9-ebd4-43dc-96d2-59e638ba70bc";
+  const artifacts = change === "fileOnly" ? [file] : change === "linkOnly" ? [file,link] : [file,capture,link];
+  const manifest = JSON.stringify({version:change === "version" ? "taskmarket-artifacts-v3" : "taskmarket-artifacts-v2",artifacts});
+  source.deliverable = digest(manifest);
+  const index = [
+    {id:artifact,...file},
+    ...(change === "fileOnly" || change === "linkOnly" || change === "missing" ? [] : [{
+      ...capture, id:change === "duplicate" ? artifact : captureId, captureOf:change === "capture" ? artifact : linkId,
+      sizeBytes:change === "size" ? 19 : capture.sizeBytes,
+      keccak256Hash:change === "hash" ? digest("other") : change === "noHash" ? undefined : capture.keccak256Hash,
+    }]),
+    ...(change === "fileOnly" ? [] : [{...link, id:linkId, details:change === "link" ? {...details,url:"https://example.org/other"} : details}]),
+  ].reverse();
+  vi.stubGlobal("fetch",vi.fn(async (url:URL) => {
+    if (url.pathname.endsWith("/submissions")) return Response.json([{id:subId,taskId:id,workerAddress:worker,
+      rejectedAt:null,submitTxHash:submitTx,deliverableHash:source.deliverable,artifacts:index}]);
+    if (url.pathname.endsWith("/manifest")) return new Response(manifest + (change === "manifest" ? " " : ""));
+    return original(url);
+  }));
+  const verify = vi.fn().mockResolvedValue(34n);
+  return {source,submitTx,verify,job,collect:()=>collectBounty(job,requester,evaluator,1n,verify,async()=>false)};
+}
 describe("public evidence", () => {
+  it.each([["none","size"],["small","media"]] as const)("checks committed v2 captures with %s change against the %s limit", async (change,issue) => {
+    const f = capturedLink(change);
+    const [entry] = await f.collect();
+    expect(f.verify).toHaveBeenCalledWith(f.submitTx,worker,f.source.deliverable);
+    expect(entry).toMatchObject({worker, files:[], entryIssue:bountyEntryIssues[issue]});
+    expect(digest(entry.manifest)).toBe(f.source.deliverable);
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(3);
+  });
+  it.each(["link","capture","missing","duplicate","hash","noHash","size","manifest","version"] as const)(
+    "keeps the bounty on hold for inconsistent or unknown v2 evidence (%s)", async change => {
+      await expect(capturedLink(change).collect()).rejects.toThrow();
+      expect(vi.mocked(fetch).mock.calls.every(([url]) => new URL(String(url)).origin === new URL(api).origin)).toBe(true);
+    });
+  it("does not discard a standalone link or extend claim eligibility", async () => {
+    const pending = capturedLink("linkOnly").collect();
+    await expect(pending).rejects.toThrow("standalone web link");
+    await expect(pending).rejects.not.toBeInstanceOf(Review);
+    const f = capturedLink("none","claim");
+    await expect(collectEvidence(f.job,f.source,f.verify)).rejects.toThrow("Unsupported web link");
+  });
+  it("requires the Tempo receipt before applying the file limits to a v2 bounty", async () => {
+    const f = capturedLink();
+    f.verify.mockRejectedValue(new Review("Invalid submission receipt"));
+    await expect(f.collect()).rejects.toThrow("Invalid submission receipt");
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(2);
+  });
+  it("uses the normal verified file path for file-only v2 bounties", async () => {
+    const [entry] = await capturedLink("fileOnly").collect();
+    expect(entry.files[0].text).toBe("A public guide.");
+    expect(entry.entryIssue).toBeUndefined();
+  });
   it("derives posting time only from a matching creation event and its own block", async () => {
     const tx=digest("create"), blockHash=digest("creation block");
     const abi=parseAbi(["event TaskCreated(bytes32 indexed taskId,address indexed requester,uint256 reward,bytes4 indexed mode,uint256 expiryTime,bool stakeRequired,uint16 stakeBps)"]);
