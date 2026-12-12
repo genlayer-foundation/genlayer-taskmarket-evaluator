@@ -67,7 +67,7 @@ function validRecord(row, group) {
     if (!transaction.test(row.settlementTx) || !["payment","refund"].includes(row.settlementKind) || !units.test(row.amountUnits)) return false;
   } else if (row.settlementTx || !units.test(row.rewardUnits)) return false;
   if (group === "closed") {
-    if (row.phase !== "window_closed" || row.mode !== "bounty") return false;
+    if (row.phase !== "window_closed" || row.mode !== "bounty" || row.verdict !== undefined) return false;
   } else if (active) {
     if (!["tracked","evaluating","review","disputed","appealing","ready"].includes(row.phase)) return false;
   } else {
@@ -82,8 +82,10 @@ function validRecord(row, group) {
     if (m.webDomains !== undefined && !(Array.isArray(m.webDomains) && m.webDomains.every(h => typeof h === "string"))) return false;
     if (m.entryIssue !== undefined) return row.mode === "bounty" && transaction.test(m.entryTx) &&
       !m.tx && !m.result && typeof m.entryIssue === "string";
+    // The jury can finish ranking before a Taskmarket payout gate blocks delivery.
+    // A closed window retains its ranking proof and has no payment verdict.
     if (m.unscored === true) return row.mode === "bounty" && row.rankingProof === "perfect-tiebreak" &&
-      row.verdict === "approve" && transaction.test(row.winningEntry) && transaction.test(m.entryTx) &&
+      (row.verdict === "approve" || group === "closed") && transaction.test(row.winningEntry) && transaction.test(m.entryTx) &&
       transaction.test(m.tx) && m.score === undefined && m.result === undefined;
     if ((active || group === "closed" || row.settledBy === "taskmarket") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
     return transaction.test(m.tx) && typeof m.reason === "string" && ["approve","reject","needs_review","error"].includes(m.result);
@@ -135,7 +137,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));
   if (stage === "window_closed")
     card.append(link("Check escrow status on Taskmarket", network.task + row.id));
-  if (row.winner) card.append(element("p", "Winning worker · " + row.winner));
+  if (row.winner) card.append(element("p", (stage === "window_closed" ? "Jury selection · " : "Winning worker · ") + row.winner));
   if (row.rankingProof === "perfect-tiebreak") card.append(element("p", "The winner earned 100/100 and submitted before every entry whose jury closed without a score."));
   if (row.bountyDeadline) card.append(element("p", "Taskmarket evaluator deadline · " + new Date(row.bountyDeadline).toUTCString()));
   if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));

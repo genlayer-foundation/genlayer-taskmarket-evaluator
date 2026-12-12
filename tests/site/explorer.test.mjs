@@ -10,6 +10,28 @@ function element(tag) {
 }
 afterEach(()=>{ vi.unstubAllGlobals(); vi.resetModules(); });
 
+it("keeps a closed bounty with a proven ranking visible without announcing a payout",async()=>{
+  const h=n=>"0x"+n.repeat(64);
+  const prize={rubric:"Write a summary",priceUnits:"1000000"};
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:h("1"),brief:"Summary",phase:"window_closed",winningEntry:h("2"),winner:"0x"+"1".repeat(40),
+    rankingProof:"perfect-tiebreak",rewardUnits:"1000000",updatedAt:"2026-12-12T00:00:00Z",
+    rulings:[{...prize,milestone:"Entry 1",entryTx:h("2"),tx:h("3"),result:"approve",reason:"Passed",score:100},
+      {...prize,milestone:"Entry 2",entryTx:h("4"),tx:h("5"),unscored:true}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:"?verdict=window_closed"});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({version:1,evaluations:[],closed:[row]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("1 record"));
+  const card=JSON.stringify(roots.get("#records"));
+  expect(card).toContain("Closed without a payment verdict");
+  expect(card).toContain("Jury selection");
+  expect(card).toContain("Check escrow status");
+  expect(card).not.toContain("paid to the worker");
+});
+
 it("shows the payment blocker on a decided, unsettled bounty only for its actual winning entry",async()=>{
   const h=n=>"0x"+n.repeat(64);
   const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
