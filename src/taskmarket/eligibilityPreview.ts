@@ -1,7 +1,27 @@
+import {automaticResearch} from "./research.js";
 import {checkFaucetPosting} from "./faucetEvidence.js";
 import {parseUnits} from "viem";
 import {checkSettings, type PostingSettings, UnsupportedPosting} from "./eligibility.js";
 import {postedTerms} from "./postedTerms.js";
+
+// These are buyer-facing suggestions, never financial eligibility tests.
+function evidenceNotes(text:string, automatic:boolean) {
+  const notes:string[]=[];
+  if (/\b(?:png|jpe?g|gif|webp|mp4|mov|mp3|wav|blender|blend|glb|gltf|stl|zip|pdf|screenshot|illustration|video|audio)\b/i.test(text))
+    notes.push("The jury cannot inspect images, video, audio or binary attachments. If visual quality decides payment, choose a reviewer who can see the work.");
+  if (/\b(?:execute|run the tests?|playtest|sign in|log in|private repo(?:sitory)?|benchmark|reproduce|install)\b/i.test(text))
+    notes.push("The judges cannot sign in or run programs. Require public test results that identify the exact version, author and date.");
+  if (automatic && (/\b(?:[7-9]|[1-9]\d+|seven|eight|nine|ten) (?:distinct |primary |official |public )*(?:sources|pages|links|urls|references)\b/i.test(text) ||
+      new Set(text.match(/https:\/\/[^\s]+/gi)).size > 6))
+    notes.push("The jury can read at most six pages per entry or milestone. If every record needs checking, provide a consolidated public dataset or narrow the request.");
+  if (automatic && /\b(?:pull request|merged? (?:a |the )?pr|pr (?:merge|credit)|github\.com\/[^/\s]+\/[^/\s]+\/pull\/)\b/i.test(text))
+    notes.push("Require the pull request URL and dated, direct evidence of any required credit. Specify how to match the GitHub author to the worker. A closed pull request alone does not establish a merge.");
+  else if (automatic && /\b(?:payout|paid (?:the|by|on)|proof of payment|payment receipt|refund(?:ed)?)\b/i.test(text))
+    notes.push("Require a dated transfer receipt showing the network, asset, amount and recipient. Funding escrow or selecting a worker does not prove a payout.");
+  else if (automatic && /\b(?:current(?:ly)? (?:open|available|working|active)|live (?:data|results|records|quotes)|as of|today|yesterday|at delivery|credited|merged)\b/i.test(text))
+    notes.push("Ask for dated, direct evidence tied to the worker or event. A current webpage may not establish what happened before the deadline.");
+  return notes;
+}
 
 // This is bundled for the static buyer site. A draft never leaves the browser.
 export function previewPosting(settings: PostingSettings, description: string, amount: string) {
@@ -9,7 +29,10 @@ export function previewPosting(settings: PostingSettings, description: string, a
     checkSettings(settings);
     if (!/^\d{1,25}(?:\.\d{1,6})?$/.test(amount)) throw new UnsupportedPosting("reward");
     const agreement = postedTerms({mode:settings.mode, description, reward:parseUnits(amount, 6), feeBps:0});
-    return {eligible:true as const, milestones:agreement.milestones, faucetReport:checkFaucetPosting(agreement)};
+    const faucetReport = checkFaucetPosting(agreement);
+    const automatic = automaticResearch(agreement, description, faucetReport);
+    return {eligible:true as const, milestones:agreement.milestones, faucetReport,
+      automaticResearch:automatic, evidenceNotes:evidenceNotes(description, automatic)};
   } catch (error) {
     if (error instanceof UnsupportedPosting) return {eligible:false as const, code:error.code};
     throw error;

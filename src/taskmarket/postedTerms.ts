@@ -42,7 +42,8 @@ export function descriptionForPosting(agreement: Agreement): string {
 }
 
 function plainMilestones(post: Posting): Agreement["milestones"] {
-  const declarations = [...post.description.matchAll(/^Web evidence:[ \t]*([^\r\n]*)/gim)];
+  const declarations = [...post.description.matchAll(/^[ \t]*Web evidence[ \t]*:[ \t]*([^\r\n]*)/gim)];
+  if (declarations.length === 1 && declarations[0][1].trim().toLowerCase() === "none") declarations.pop();
   const hosts = declarations.flatMap(match => match[1].split(",").map(s => s.trim().toLowerCase()));
   const domains = webDomains.safeParse(hosts);
   if (declarations.length && (!domains.success || webSources(domains.data,[post.description]).urls.length > 3))

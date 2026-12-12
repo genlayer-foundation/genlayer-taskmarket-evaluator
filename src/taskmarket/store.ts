@@ -1,9 +1,10 @@
+import {automaticResearch} from "./research.js";
 import {checkFaucetPosting} from "./faucetEvidence.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Agreement, Job } from "./model.js";
-import { chainId, mainnet, commitment, hash } from "./model.js";
+import { chainId, mainnet, commitment, digest, hash } from "./model.js";
 
 export class Journal {
   readonly db: DatabaseSync;
@@ -35,7 +36,7 @@ export class Journal {
     this.lock = new DatabaseSync(this.path + ".worker");
     this.lock.exec("BEGIN EXCLUSIVE");
   }
-  track(input: string, agreement: Agreement, postedDescriptionHash?: Job["postedDescriptionHash"], project?:Job["project"]) {
+  track(input: string, agreement: Agreement, postedDescriptionHash?: Job["postedDescriptionHash"], project?:Job["project"], postedText?: string) {
     const id = hash.parse(input);
     const existing = this.get(id);
     const source = existing ? existing.faucetReportUrl : checkFaucetPosting(agreement);
@@ -43,6 +44,8 @@ export class Journal {
       id,
       phase: "tracked",
       ...(source && {faucetReportUrl:source}),
+      ...(!existing && postedText && postedDescriptionHash && digest(postedText) === postedDescriptionHash &&
+        automaticResearch(agreement, postedText, source) && {researchPolicy:"public-research/v1" as const}),
       ...(postedDescriptionHash && {postedDescriptionHash}),
       ...(project && {project}),
       agreement,

@@ -39,13 +39,16 @@ form.addEventListener("submit", async event => {
         ? "Workers submit faucets.json with a URL and checkedAt per faucet. Judges verify a successful dispensing observation from the 24 hours before delivery in " + preview.faucetReport + "."
         : m.webDomains?.length
         ? "The jury can open up to three cited pages from " + m.webDomains.join(", ") + "."
-        : "The jury will use the submitted files and Taskmarket records. If payment depends on a live event, add a Web evidence: line naming the official domains before funding."));
+        : preview.automaticResearch
+        ? "The jury can choose public sources and follow links in two rounds, up to six reads. Include direct HTTPS links to the facts that decide payment."
+        : "The jury will use the submitted files and Taskmarket records. Links in the files count as text."));
       list.append(item);
     }
-    result.replaceChildren(node("h2", "Eligible posting terms"), list,
+    result.replaceChildren(node("h2", preview.evidenceNotes.length ? "Check the evidence before funding" : "Eligible posting terms"), list,
       node("p", values.has("project")
         ? "Choose Internet Court on the task, or set its wallet under Manage this project → Project reviewer for future tasks. After posting, Internet Court verifies the public project, owner or operator, and a single funding receipt for the full reward."
         : "Select Internet Court under “Who checks the work” when you post."));
+    for (const note of preview.evidenceNotes) result.append(node("p", note));
     if (values.has("workerStake")) result.append(node("p", "The worker funds the stake when claiming. A positive jury award returns it to the worker. A zero award sends it to the task’s penalty recipient."));
   } catch {
     if (current === revision) result.replaceChildren(node("p", "The check could not load. Please try again."));

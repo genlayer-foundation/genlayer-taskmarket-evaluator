@@ -78,7 +78,7 @@ export class Assignments {
         hasFees:Boolean(s.task.feeBps || s.config.evaluatorFeeBps || t.platformFeeBps),
         transformingHook:s.transformingHook, selfAssigned:t.requester === this.wallet});
       const agreement = postedTerms({mode:t.mode,description:t.description,reward:s.task.reward,feeBps:s.config.evaluatorFeeBps});
-      this.journal.track(id,agreement,digest(t.description),project);
+      this.journal.track(id,agreement,digest(t.description),project,t.description);
     } catch (error) {
       if (error instanceof UnsupportedPosting && t.hasAccessPassword === false) throw new PublicPostingIssue(error.code);
       throw error;

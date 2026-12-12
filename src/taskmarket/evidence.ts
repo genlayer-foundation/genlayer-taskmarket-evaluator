@@ -53,6 +53,7 @@ async function json(path: string) {
 }
 const taskSchema = z.object({
   id: hash,
+  referenceCode: z.string().nullish(),
   chainId: z.literal(chainId),
   mode: z.string(),
   description: z.string(),
@@ -200,6 +201,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     chainId,
     diamond,
     taskId: job.id,
+    ...(job.researchPolicy && t.referenceCode && /^TSK-[A-Z0-9]{8}$/.test(t.referenceCode) && {taskReference:t.referenceCode}),
     ...source,
     ...(t.posting && {posting:t.posting}),
     description: t.description,
@@ -222,7 +224,12 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     /\.(?:md|markdown|txt|csv|json|py)$/i.test(e.fileName);
   const pythonSource = (e: typeof entries[number]) => /\.py$/i.test(e.fileName) &&
     /^(?:text|application)\/x-python(?:-script)?(;|$)/i.test(e.mimeType);
-  if (!entryIssue && entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType) && !genericText(e) && !pythonSource(e)))
+  // New public-research cases may inspect source as inert text. Never
+  // execute an attachment, and never broaden a previously enrolled format.
+  const staticSource = (e: typeof entries[number]) => !!job.researchPolicy &&
+    /\.(?:js|mjs|cjs|ts|tsx|jsx|html|css|lean|scad|rs|go|sol|c|cpp|h|java|sql|diff|patch|toml|yaml|yml)$/i.test(e.fileName) &&
+    /^(?:application\/(?:octet-stream|javascript|typescript|yaml)|text\/(?:javascript|html|css|x-[a-z0-9+-]+|typescript|yaml))(?:;|$)/i.test(e.mimeType);
+  if (!entryIssue && entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType) && !genericText(e) && !pythonSource(e) && !staticSource(e)))
     entryIssue = bountyEntryIssues.media;
   // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
   if (entryIssue) return {...evidence, files:[], entryIssue};
@@ -247,7 +254,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
       entryIssue = bountyEntryIssues.encoding;
       continue; // Check the remaining artifact receipts and bytes before recording an exclusion.
     }
-    if ((genericText(e) || pythonSource(e)) && /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+    if ((job.researchPolicy || genericText(e) || pythonSource(e)) && /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
       entryIssue = bountyEntryIssues.media;
       continue;
     }

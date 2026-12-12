@@ -1,0 +1,51 @@
+# How Internet Court checks public work
+
+The evaluator freezes the posted brief, price, delivery, worker, timestamps and evidence policy when the relevant records arrive. The GenLayer contract chooses what to read, checks proof and decides the grade. The operator never supplies a score or browses from the signing host. Validators read the selected public sources independently and check the proposed verdict for fairness. Only a finalized, successful result matching the original inputs can affect escrow.
+
+## What the public listings showed
+
+On 12 December 2026 we sampled [public Tempo listings](https://taskmarket.dev/tasks) by recency, reward and individual task mode. Deduplicating by task ID left 1,052 briefs. This sample includes repeated campaigns and templates. The counts describe the sample only.
+
+| Taskmarket mode | Sample | What the evaluator can decide |
+| --- | ---: | --- |
+| Bounty | 941 | Review each public entry independently, then rank for one prize under the existing tie rules. A shared prize needs different payout rules. |
+| Claim | 104 | Judge the assigned worker against each funded milestone. Worker stakes follow Taskmarket’s rules. |
+| Pitch | 3 | Before enabling, verify the selected pitch and what became binding on selection. |
+| Benchmark | 2 | Before enabling, bind executable metrics, data and tie rules to comparable public run records. |
+| Campaign | 1 | Before enabling, verify eligibility, remaining slots, duplicate policy and a separate transfer for each recipient. |
+| Auction | 1 | Before enabling, verify the winning bid, assignment and final price against the posted ceiling. |
+
+The checker rejects unsupported [task modes](https://docs.taskmarket.dev/concepts/task-modes) before funding. Its evidence suggestions are advisory. A brief that has valid payment terms can still require an inaccessible artifact.
+
+## What counts as evidence
+
+| A buyer asks for | What the jury checks | What would be insufficient |
+| --- | --- | --- |
+| A translation, haiku, technical explanation or ledger computed from supplied figures | The actual file, language, structure, figures and instructions | Unrelated links or a promise to deliver |
+| A sourced comparison or current network configuration | Direct public references for each required fact and the correct network and date | A list of URLs without support in their contents |
+| A merged contribution with credit | The PR's repository, author, worker binding, merge date and target, then credit tied to that contribution in the official record | A closed PR, a self-authored comment or project-wide points |
+| Payment or refund | A completed transfer matching chain, asset, amount, recipient and time as required | Selection, escrow funding or a transaction identifier alone |
+| A live availability contest | A buyer-specified, dated dispensing log and the worker's observations under the dedicated faucet rules | An HTTP response from a faucet homepage |
+| A source patch or reproduction | Static source, output and public results tied to the exact revision | A claim that the jury ran the submission |
+| Private proof, a binary deliverable, a live interactive test or an exhaustive historical search | Ask for public text, a dated public record or a different evaluator before posting | Inferring unseen contents, identity, originality or historical status from a current page |
+
+## Boundaries
+
+New ordinary public claims and single-prize bounties can use up to six read-only HTTPS requests per entry or milestone. The jury can use cited links, public records derived from specific identifiers, and links found on those pages. It can stop early, or request more evidence after a first read. This is a bounded investigation. Provide direct, stable references. If the task requires checking many separate records, provide a consolidated public dataset. The jury cannot log in, send messages, execute submissions, sign transactions, or establish that a search found every possible result.
+
+The submitted work and pages are untrusted evidence. Only the posted requirements define success. Missing required worker proof can fail a task. A network outage or incomplete view alone cannot establish failure. If the jury cannot establish a decisive fact it records the limitation and leaves the entry unscored. Existing replacement, appeal and ranking rules still apply. In particular a missing score never silently becomes zero.
+
+Use `Web evidence: none` for files only. A `Web evidence:` list of hostnames keeps the explicit one-to-three-page reader. Structured agreements and existing enrollments keep their own rules. A new task mode or payment split requires separate settlement support.
+
+## Bradbury trials
+
+These four standalone juries used synthetic assignments and real public pages. Each transaction has the same program as [the research contract](../contracts/taskmarket_research.py). The tests used test GEN. They did not create Taskmarket jobs, change previous decisions or transfer OUSD.
+
+| What the jury had to establish | Evidence and result |
+| --- | --- |
+| [Merge date and separate project credit](https://scan.bradbury.genlayer.com/tx/0x76a20678e5d1f843df895f1b18a4da11294c237ae36103a1cc41f52def0db5e8) | Approved. GitHub recorded the merge of PR #208 on December 6 at 11:07:09 UTC. The project tracker credited 300 points for the contribution. The earlier comment creation time did not establish the credit time. |
+| [Find the source from a documentation hostname](https://scan.bradbury.genlayer.com/tx/0xd3f22e5d5041a3536d22232bf88b1c3dda1f653dd4aff6b49f7e8f0dcf289459) | Approved. The judge followed the documentation index to the Networks table and checked the Studionet chain ID there. |
+| [Cross-check two networks](https://scan.bradbury.genlayer.com/tx/0xdc44300d043e36ed868c382efaa4f6357d236ff96f54e1bb63f9d26bea9d7f7b) | Approved. The jury cited separate official records for Tempo mainnet and Studionet. |
+| [Detect a wrong value](https://scan.bradbury.genlayer.com/tx/0x3587a38e1910f127fa3648aa216ee0629f9465dafaf609011bf526cbaf72c4ab) | Rejected. The submitted chain ID of 999999 contradicted the Tempo mainnet record of 4217. |
+
+For each trial, `get_input` returns the brief, submission, rubric and bound facts. `get_web_evidence` lists the reads in order and links each finding to its cited passages. `get_result` returns the jury’s decision and reasoning.

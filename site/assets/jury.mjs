@@ -31,23 +31,42 @@ export function evidenceLabel(domains, brief = "") {
     return "The buyer named " + new URL(declaration[1]).hostname + " as the dispensing log for this bounty.";
   return Array.isArray(domains) && domains.length
     ? "The jury reads the submitted files and cited public pages from " + domains.join(", ") + "."
-    : "The jury reads the submitted files only. Links are treated as text.";
+    : /^[ \t]*Web evidence[ \t]*:[ \t]*none[ \t]*$/im.test(brief)
+    ? "The buyer chose a files-only review."
+    : "The jury reviews the verified submission. Check its reasoning for any public sources used.";
+}
+
+function unavailable(m) {
+  return m.result?.verdict === "error" && (m.evidenceLimited || m.result.reasoning?.startsWith("Evidence unavailable. ") ||
+    m.result.reasoning?.startsWith("The agreed files cannot establish: "));
 }
 
 export function milestoneLabel(m) {
   if (m.status === "Finalized") {
-    if (m.evidenceLimited && m.result?.verdict === "error") return juryLabels.evidence_limited;
+    if (unavailable(m)) return juryLabels.evidence_limited;
     if (m.result?.verdict) return juryLabels[m.result.verdict];
     if (!m.refreshPending && !m.juryStale && m.rounds?.at(-1)?.result === 2) return "Jury disagreed · no verified verdict";
     return "Transaction finalized · no verified verdict";
   }
   if (m.status === "Accepted" && m.decision) {
-    if (m.evidenceLimited && m.result?.verdict === "error") return "Provisional decision · insufficient evidence";
+    if (unavailable(m)) return "Provisional decision · insufficient evidence";
     const outcome = {approve: "approve", reject: "reject", needs_review: "withhold payment decision", error: "ruling error"};
     return outcome[m.result?.verdict] ? "Provisional decision · " + outcome[m.result.verdict] : juryLabels.provisional;
   }
   if (m.status?.startsWith("Appeal ")) return juryLabels.appeal;
   return m.status === "Awaiting jury" ? "Awaiting jury" : m.status || juryLabels.judging;
+}
+
+// A historical bounty may stay on a review hold even after its verdict
+// window closes. Use the case response time, never a participant's clock.
+// This only describes the evaluator window. It says nothing about a refund.
+export function displayCase(record, responseDate) {
+  const b = record.bounty;
+  if (record.phase === "review" && Number.isSafeInteger(b?.deadline) && b.deadline >= 1e12 &&
+      Date.parse(responseDate) > b.deadline && !b.verdict && !b.winner && !b.winningEntry &&
+      !record.evaluatorVerdict && !record.settlement && !record.nativeDispute && !record.marketAppeal)
+    return {...record, phase:"window_closed"};
+  return record;
 }
 
 export function juryStage(phase, milestones, submissionClosedAt) {
@@ -68,7 +87,7 @@ export function juryStage(phase, milestones, submissionClosedAt) {
 export function finalOutcome(milestones) {
   if (!milestones.length || !milestones.every(m => m.status === "Finalized" && m.result?.verdict)) return null;
   const verdicts = new Set(milestones.map(m => m.result.verdict));
-  if (verdicts.has("error")) return milestones.some(m => m.result.verdict === "error" && !m.evidenceLimited) ? "error" : "evidence_limited";
+  if (verdicts.has("error")) return milestones.some(m => m.result.verdict === "error" && !unavailable(m)) ? "error" : "evidence_limited";
   if (verdicts.has("needs_review")) return "needs_review";
   return verdicts.size === 1 ? milestones[0].result.verdict : "finalized";
 }

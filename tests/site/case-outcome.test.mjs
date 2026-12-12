@@ -1,12 +1,33 @@
 import { describe, it, expect, vi } from "vitest";
-import { caseOutcome, juryLabels, juryStage, missedSubmissionText } from "../../site/assets/jury.mjs";
+import { caseOutcome, displayCase, juryLabels, juryStage, missedSubmissionText } from "../../site/assets/jury.mjs";
 import { renderSettlement } from "../../site/assets/settlement.mjs";
 
 const milestone = verdict => ({ status:"Finalized", result:{verdict} });
 const mixed = [milestone("approve"), milestone("reject")];
 
 describe("case and explorer verdicts", () => {
+  it("shows a held bounty past its deadline without inferring any escrow outcome", () => {
+    const deadline = Date.parse("2026-12-11T13:18:28Z");
+    const record = {phase:"review", bounty:{deadline}, milestones:mixed};
+    const after = new Date(deadline + 1000).toUTCString();
+    const closed = displayCase(record, after);
+    expect(juryStage(closed.phase, closed.milestones)).toBe("window_closed");
+    expect(caseOutcome(closed)).toBeNull();
+    expect(closed.settlement).toBeUndefined();
+    expect(record.phase).toBe("review");
+    for (const date of [null, "unknown", new Date(deadline).toUTCString(), new Date(deadline-1000).toUTCString()])
+      expect(displayCase(record, date)).toBe(record);
+    for (const change of [{phase:"ready"}, {phase:"evaluating"}, {evaluatorVerdict:"reject"},
+      {bounty:{deadline,winner:"worker"}}, {marketAppeal:{}}, {nativeDispute:{}}, {settlement:{}},
+      {bounty:undefined}, {bounty:{deadline:deadline/1000}}]) {
+      const other = {...record, ...change};
+      expect(displayCase(other, after)).toBe(other);
+    }
+  });
   it("distinguishes a finalized evidence limitation from a failed ruling", () => {
+    for (const reasoning of ["Evidence unavailable. The page timed out.", "The agreed files cannot establish: A public credit."]) {
+      expect(caseOutcome({milestones:[{status:"Finalized",result:{verdict:"error",reasoning}}]},"error")).toBe("evidence_limited");
+    }
     const limited = {...milestone("error"), evidenceLimited:true};
     expect(caseOutcome({milestones:[limited]}, "error")).toBe("evidence_limited");
     expect(caseOutcome({milestones:[limited,milestone("error")]})).toBe("error");

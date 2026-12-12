@@ -1,5 +1,5 @@
 import {renderSettlement} from "./settlement.mjs";
-import {evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
 const query = new URLSearchParams(location.search);
@@ -28,7 +28,7 @@ function render(data) {
   if (stage === "awaiting_buyer") list.append(el("p", missedSubmissionText(data.submissionClosedAt)));
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
   if (data.bounty?.winner) list.append(el("p","Winning worker · " + data.bounty.winner));
-  if (data.phase === "window_closed") list.append(el("p","Taskmarket’s deadline to issue a payment verdict passed. The original escrow has no Internet Court payment decision."));
+  if (data.phase === "window_closed") list.append(el("p","Taskmarket’s deadline passed without an Internet Court payment verdict. Check Taskmarket for the current escrow status."));
   for (const m of data.milestones) {
     const card = el("article", ""); card.className = "live-milestone";
     card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",m.entryIssue || evidenceLabel(m.webDomains)));
@@ -91,7 +91,7 @@ async function refresh() {
   try {
     const response = await fetch("/cases/" + network + "/" + task + ".json", {cache:"no-store", signal:AbortSignal.timeout(4500)});
     if (!response.ok) throw Error();
-    const data = await response.json();
+    const data = displayCase(await response.json(), response.headers.get("date"));
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
     stopped = ["settled","review","expired","cancelled","window_closed"].includes(data.phase) && data.milestones.every(m =>

@@ -1,4 +1,5 @@
 import {webDomains} from "./webSources.js";
+import {filesOnly} from "./research.js";
 import type {Agreement} from "./model.js";
 import {UnsupportedPosting} from "./eligibility.js";
 
@@ -18,7 +19,7 @@ export function checkFaucetPosting(terms: Agreement) {
   const source = faucetReport(terms.brief);
   if (source) {
     if (terms.version !== "genlayer-taskmarket/v2" || terms.mode !== "bounty" ||
-        terms.milestones.length !== 1 || terms.milestones[0].webDomains)
+        terms.milestones.length !== 1 || terms.milestones[0].webDomains || filesOnly(terms.brief))
       throw new UnsupportedPosting("faucet");
     return source;
   }

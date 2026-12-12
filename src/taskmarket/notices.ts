@@ -32,7 +32,9 @@ export function noticeIO(): IO {
   return {
     base, id: publicRulingId, observe: observeRuling, reasons: provisionalReasons, now: Date.now,
     async publish(record) {
-      const payload = JSON.stringify(record);
+      // Older host publishers reject unrecognized keys. The website can
+      // derive evidenceLimited from the contract's fixed error prefix.
+      const payload = JSON.stringify(record, (key, value) => key === "evidenceLimited" ? undefined : value);
       await new Promise<void>((resolve, reject) => {
         const req = request({ socketPath: process.env.TASKMARKET_PUBLISH_SOCKET ?? "/run/taskmarket-live/publish.sock",
           method: "PUT", path: "/" + record.id, headers: { "Content-Length": Buffer.byteLength(payload) } }, res => {

@@ -36,6 +36,7 @@ const juryPrograms = {
   "proposal-review/v3": scorecardCode,
   "proposal-review/v4": readFileSync(fileURLToPath(new URL("taskmarket_file_claim.py", contracts))),
   "document-ranking/v1": documentRankingCode,
+  "public-research/v1": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
   "faucet-ranking/v1": readFileSync(fileURLToPath(new URL("taskmarket_faucet_ranking.py", contracts))),
 } satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
 const deploymentEvents = parseAbi([
@@ -49,6 +50,7 @@ export function inputs(job: Job, j: Judgment) {
     rubric_version: job.agreement.rubricVersion,
     milestone: j.milestone,
     taskId: job.id,
+    ...(job.juryPolicy === "public-research/v1" && e.taskReference && {taskReference:e.taskReference}),
     tempoChainId: e.chainId,
     diamond: e.diamond,
     worker: e.worker,
@@ -66,7 +68,7 @@ export function inputs(job: Job, j: Judgment) {
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
     ...(job.juryPolicy === "faucet-ranking/v1" && {faucet_report:job.faucetReportUrl, faucet_archive:job.faucetArchive}),
     ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
-    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4") && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
+    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || job.juryPolicy === "public-research/v1") && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
     ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
       && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
@@ -268,7 +270,7 @@ export async function pinJuryPolicy(job: Job, save: () => void, readRotations = 
     if (cap < 0n || cap > targetJuryRotations) throw new Error("Invalid Bradbury rotation cap");
     count = Number(cap);
     job.fundedJuryRotations = count;
-    job.juryPolicy ??= job.faucetReportUrl ? "faucet-ranking/v1" : newJuryPolicy(job.agreement);
+    job.juryPolicy ??= job.faucetReportUrl ? "faucet-ranking/v1" : job.researchPolicy ?? newJuryPolicy(job.agreement);
     save();
   }
   if (!job.juryPolicy || (!bounty && count === undefined)) return 0n;
@@ -365,7 +367,7 @@ export async function bradbury(privateKey: Hash) {
       let payload = original?.args ?? deploymentInputs(args);
       // The larger scorecard plus even a small inline brief can exceed Orbit's
       // deployment gas limit. Staging binds the same four arguments by hash.
-      const stage = job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
+      const stage = job.juryPolicy === "public-research/v1" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
         payload.reduce((sum,arg) => sum + Buffer.byteLength(arg), 0) > 4000;
       if (!original && stage) {
         const staged = await stageJuryInputs(args,j,save,deadlineMs,account,broadcaster);

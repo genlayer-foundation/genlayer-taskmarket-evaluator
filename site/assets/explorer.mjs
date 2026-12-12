@@ -1,7 +1,7 @@
 import {settledBounty} from "./settled-bounty.mjs";
 import {eligibilityReasons} from "./eligibility-reasons.mjs";
 import {renderSettlement} from "./settlement.mjs";
-import {evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 
 const form = document.querySelector("#filters");
 const statusLine = document.querySelector("#status");
@@ -132,6 +132,8 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
   if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));
+  if (stage === "window_closed")
+    card.append(link("Check escrow status on Taskmarket", network.task + row.id));
   if (row.winner) card.append(element("p", "Winning worker · " + row.winner));
   if (row.rankingProof === "perfect-tiebreak") card.append(element("p", "The winner earned 100/100 and submitted before every entry whose jury closed without a score."));
   if (row.bountyDeadline) card.append(element("p", "Taskmarket evaluator deadline · " + new Date(row.bountyDeadline).toUTCString()));
@@ -341,7 +343,7 @@ async function readLive(row) {
     if (record.network !== row.network || record.id !== row.id || !Array.isArray(record.milestones) ||
         !record.milestones.every(m => m && typeof m.milestone === "string" && typeof m.status === "string" &&
           (!m.result || (typeof m.result.reasoning === "string" && ["approve","reject","needs_review","error"].includes(m.result.verdict))))) throw Error();
-    live.set(key, record);
+    live.set(key, displayCase(record, response.headers?.get("date")));
     staleLive.delete(key);
     nextLiveCheck.delete(key);
   } catch {

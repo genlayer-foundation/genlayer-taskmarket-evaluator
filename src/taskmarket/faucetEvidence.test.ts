@@ -19,6 +19,7 @@ describe("delivery-time faucet evidence", () => {
     try {
       expect(previewPosting(settings,plain,"1")).toEqual({eligible:false,code:"faucet"});
       expect(()=>db.track(digest("fresh"),terms(plain))).toThrow(/dated evidence/);
+      expect(previewPosting(settings,brief+"\nWeb evidence: none","1")).toEqual({eligible:false,code:"faucet"});
       expect(previewPosting(settings,brief,"1")).toMatchObject({eligible:true,faucetReport:source});
       const id=digest("eligible");
       db.track(id,terms(brief));

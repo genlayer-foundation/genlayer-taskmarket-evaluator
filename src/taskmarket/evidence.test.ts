@@ -166,6 +166,15 @@ describe("public evidence", () => {
     await expect(read("guide.md",Uint8Array.of(65,0,66))).rejects.toThrow("media type");
     await expect(read("briefing.md",undefined,"file")).rejects.toThrow("submitted bytes");
   });
+  it.each(["analysis.ts","scene.js","Proof.lean","bracket.scad","changes.diff"])("reads %s only for newly enrolled source reviews",async name=>{
+    const {source} = publicData("none",task.description,"claim",undefined,{name});
+    const old = {id,agreement} as Job;
+    const job = {...old,researchPolicy:"public-research/v1" as const};
+    expect((await collectEvidence(job,source,async()=>23n)).files[0].name).toBe(name);
+    await expect(collectEvidence(old,source,async()=>23n)).rejects.toThrow("media type");
+    const binary = publicData("none",task.description,"claim",undefined,{name,bytes:Uint8Array.of(0,1,2)});
+    await expect(collectEvidence(job,binary.source,async()=>23n)).rejects.toThrow("media type");
+  });
   it("pins published terms, canonical manifest, file bytes and the verified submission", async () => {
     const { source, submitTx, contents } = publicData("none");
     const verify = vi.fn(async () => 123n);
