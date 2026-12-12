@@ -22,6 +22,7 @@ const nextLiveCheck = new Map();
 const staleLive = new Set();
 const caseKey = row => row.network + "/" + row.id;
 let cases = [];
+let incomplete = false;
 let ready = false;
 let busy = false;
 let nextIndex = 0;
@@ -46,9 +47,13 @@ function money(amount, token) {
   return (value / 1000000n).toLocaleString("en") + (decimals ? "." + decimals : "") + " " + token;
 }
 
+function validIdentity(row) {
+  return row?.venue === "taskmarket" && typeof row.network === "string" && Object.hasOwn(networks, row.network) &&
+    typeof row.id === "string" && transaction.test(row.id);
+}
+
 function validRecord(row, group) {
-  if (!row || row.venue !== "taskmarket" || !Object.hasOwn(networks, row.network) ||
-      !transaction.test(row.id) || typeof row.brief !== "string" ||
+  if (!validIdentity(row) || row.reasonCode !== undefined || typeof row.brief !== "string" ||
       !(row.rulingNetwork === "bradbury-testnet" || (row.network === "tempo-testnet" && row.rulingNetwork === undefined))) return false;
   const settled = group === "evaluations", active = group === "inProgress";
   if (!Number.isFinite(Date.parse(settled ? row.completedAt : row.updatedAt))) return false;
@@ -108,7 +113,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   const card = element("article", undefined, "case");
   card.dataset.key = key;
   const meta = element("div", undefined, "case-meta");
-  const timestamp = row.completedAt || row.updatedAt;
+  const timestamp = row.settlementTx ? row.completedAt : row.updatedAt;
   const time = element("time", date.format(new Date(timestamp)));
   time.dateTime = timestamp;
   const buyerAction = stage === "awaiting_buyer";
@@ -182,6 +187,14 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   return card;
 }
 
+function unavailableCard(row) {
+  const card = element("article", undefined, "case");
+  card.dataset.key = caseKey(row);
+  card.append(element("strong", networks[row.network].label), element("h2", "Case summary unavailable"),
+    element("p", row.id), link("View jury record", "/case?network=" + row.network + "&task=" + row.id));
+  return card;
+}
+
 function postingCard(row) {
   const card = element("article", undefined, "case");
   card.dataset.key = caseKey(row);
@@ -211,6 +224,10 @@ function render() {
   const decision = params.get("verdict");
   const visible = [];
   for (const row of cases.filter(withinScope)) {
+    if (row.unavailable) {
+      if (!decision) visible.push({row});
+      continue;
+    }
     if (row.reasonCode) {
       if (!decision || decision === "ineligible") visible.push({row, stage:"ineligible"});
       continue;
@@ -226,13 +243,16 @@ function render() {
       visible.push({row, stage, ms, inProgress, submissionClosedAt, stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
   }
   clear.hidden = !["q","venue","network","verdict","case"].some(k => params.get(k));
-  const signature = JSON.stringify([params.toString(), visible]);
+  const signature = JSON.stringify([params.toString(), incomplete, visible]);
   if (signature === lastRender) return;
   lastRender = signature;
   const expanded = new Set(Array.from(records.querySelectorAll("article")).filter(a => a.querySelector("details")?.open).map(a => a.dataset.key));
   statusLine.textContent = visible.length ? visible.length + (visible.length === 1 ? " record" : " records") :
     clear.hidden ? "No enrolled cases yet." : "No cases match these filters.";
-  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale, submissionClosedAt}) => row.reasonCode ? postingCard(row) : caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)), submissionClosedAt)));
+  if (incomplete) statusLine.textContent += " Some case summaries are temporarily unavailable.";
+  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale, submissionClosedAt}) =>
+    row.unavailable ? unavailableCard(row) : row.reasonCode ? postingCard(row) :
+      caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)), submissionClosedAt)));
 }
 
 function filter() {
@@ -251,13 +271,27 @@ async function readIndex() {
   if (!response.ok) throw Error();
   const feed = await response.json();
   if (feed.version !== 1) throw Error();
-  const rows = [];
+  const rows = [], missing = new Map();
+  let partial = false;
   for (const group of ["evaluations","unsettled","inProgress","closed"]) {
     const entries = feed[group] === undefined && group !== "evaluations" ? [] : feed[group];
-    if (!Array.isArray(entries) || !entries.every(row => validRecord(row, group))) throw Error();
-    rows.push(...entries.map(row => ({...row, active: group === "inProgress"})));
+    if (!Array.isArray(entries)) throw Error();
+    for (const row of entries) {
+      if (validRecord(row, group)) {
+        rows.push({...row, unavailable:false, active:group === "inProgress"});
+      } else {
+        // Keep the independent case permalink. Never infer a payment or verdict from a broken summary.
+        partial = true;
+        if (validIdentity(row)) missing.set(caseKey(row), {id:row.id, network:row.network, venue:row.venue,
+          brief:"", rulings:[], unavailable:true, updatedAt:"1970-01-01T00:00:00Z"});
+      }
+    }
   }
   const known = new Set(rows.map(caseKey));
+  for (const [key, row] of missing) if (!known.has(key)) {
+    rows.push(row);
+    known.add(key);
+  }
   for (const row of Array.isArray(feed.eligibility) ? feed.eligibility : []) {
     if (row && row.venue === "taskmarket" && Object.hasOwn(networks, row.network) && transaction.test(row.id) &&
         Object.hasOwn(eligibilityReasons, row.reasonCode) && row.reasonCode !== "visibility" &&
@@ -266,6 +300,7 @@ async function readIndex() {
       known.add(caseKey(row));
     }
   }
+  incomplete = partial;
   cases = rows.sort((a,b) => Date.parse(b.completedAt || b.updatedAt) - Date.parse(a.completedAt || a.updatedAt));
   const active = new Set(cases.filter(r => r.active).map(caseKey));
   for (const key of live.keys()) if (!active.has(key)) live.delete(key);
