@@ -79,6 +79,51 @@ it("handles the shared web and faucet notice without assuming a buyer declared w
   expect(read.mock.calls[0][0]).toBe("/completed.json");
 });
 
+it("warns about a logo brief before entries close without marking a task or entry ineligible",async()=>{
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:"0x"+"1".repeat(64),brief:"Design a logo system. Supply SVG exports and PNG previews.",phase:"tracked",
+    rewardUnits:"3000000",updatedAt:"2026-12-13T23:33:21Z",rulings:[{milestone:"prize",rubric:"Brief",priceUnits:"3000000"}]};
+  const ordinary={...row,id:"0x"+"2".repeat(64),brief:"Write an explainer on hash-based signatures."};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:""});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async url=>({ok:url==="/completed.json",json:async()=>({version:1,evaluations:[],inProgress:[row,ordinary]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("2 records"));
+  const cards=roots.get("#records").querySelectorAll("article");
+  const card=id=>JSON.stringify(cards.find(c=>c.dataset.key.endsWith(id)));
+  expect(card(row.id)).toContain("cannot inspect images");
+  expect(card(row.id)).toContain("Awaiting close of entries");
+  expect(card(row.id)).not.toContain("Outside service terms");
+  expect(card(ordinary.id)).not.toContain("cannot inspect images");
+});
+
+it.each(["tempo-mainnet","tempo-testnet"])("avoids recommending a visual assignment on %s and restores the CTA for text",async network=>{
+  const result=element("section"),events={};
+  const form={elements:{network:{}},addEventListener:(name,fn)=>{events[name]=fn;}};
+  const draft=new Map([["network",network],["mode","bounty"],["reward","3"],["brief","Design a logo and supply a PNG preview."]]);
+  const controls={posting:form,check:{},result};
+  vi.stubGlobal("document",{getElementById:id=>controls[id],createElement:element});
+  vi.stubGlobal("location",{search:"?network="+network,hash:""});
+  vi.stubGlobal("FormData",class extends Map {constructor(){super(draft);}});
+  await import("../../site/assets/check-posting.mjs");
+  const submit=async()=>{await events.submit({preventDefault(){}});return JSON.stringify(result);};
+  for (const project of [false,true]) {
+    if (project) draft.set("project","on");
+    const text=await submit();
+    expect(text).toContain("cannot inspect images");
+    expect(text).toContain("whole bounty entry");
+    expect(text).not.toMatch(/Select Internet Court|Choose Internet Court|Eligible posting terms/);
+  }
+  draft.delete("project");
+  draft.set("brief","Write a two-paragraph summary in English.");
+  events.input();
+  const updated=await submit();
+  expect(updated).toContain("Select Internet Court");
+  expect(updated).not.toContain("cannot inspect images");
+});
+
 it("opens the faucet guide and checks a bounty on the payment network the buyer followed",async()=>{
   const guide={open:false};
   const form={elements:{network:{value:"tempo-mainnet"},mode:{value:"claim"}},addEventListener(){}};

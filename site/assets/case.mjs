@@ -33,6 +33,12 @@ function render(data) {
   list.replaceChildren();
   const note = deliveryNote(data);
   if (note) list.append(el("p", note));
+  if (stage === "entries_open" || stage === "enrolled") {
+    const limits = el("p", "The jury reads up to 48 KiB of public UTF-8 text or supported source code per submission. It cannot inspect images, audio, video or binary attachments." +
+      (stage === "entries_open" ? " One unsupported file makes the whole entry ineligible. Check Taskmarket for the submission deadline." : ""));
+    limits.className = "file-notice";
+    list.append(limits);
+  }
   if (stage === "awaiting_buyer") list.append(el("p", missedSubmissionText(data.submissionClosedAt)));
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
   if (closed && outcome) list.append(el("p","Jury decision · " + juryLabels[outcome]));

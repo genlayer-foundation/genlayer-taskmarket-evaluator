@@ -1,4 +1,4 @@
-import {eligibilityReasons} from "./eligibility-reasons.mjs";
+import * as guidance from "./eligibility-reasons.mjs";
 
 const form = document.getElementById("posting");
 const result = document.getElementById("result");
@@ -32,7 +32,7 @@ form.addEventListener("submit", async event => {
       workerStake:values.has("workerStake"), evaluatorStake:values.has("evaluatorStake"), hasFees:values.has("fees"), transformingHook:values.has("hook"),
       selfAssigned:values.has("self")}, values.get("brief"), values.get("reward").trim());
     if (!preview.eligible) {
-      const [title, nextStep] = eligibilityReasons[preview.code];
+      const [title, nextStep] = guidance.eligibilityReasons[preview.code];
       result.replaceChildren(node("h2", title), node("p", nextStep));
       if (preview.code === "faucet" && guide) guide.open = true;
       return;
@@ -53,11 +53,16 @@ form.addEventListener("submit", async event => {
         : "The jury will use the submitted files and Taskmarket records. Links in the files count as text."));
       list.append(item);
     }
-    result.replaceChildren(node("h2", preview.evidenceNotes.length ? "Check the evidence before funding" : "Eligible posting terms"), list,
-      node("p", values.has("project")
-        ? "Choose Internet Court on the task, or set its wallet under Manage this project → Project reviewer for future tasks. After posting, Internet Court verifies the public project, owner or operator, and a single funding receipt for the full reward."
-        : "Select Internet Court under “Who checks the work” when you post."));
+    const media = guidance.mentionsMedia?.(values.get("brief"));
+    result.replaceChildren(node("h2", media ? "Check file support before funding" :
+      preview.evidenceNotes.length ? "Check the evidence before funding" : "Eligible posting terms"));
     for (const note of preview.evidenceNotes) result.append(node("p", note));
+    if (media && values.get("mode") === "bounty")
+      result.append(node("p", "One unsupported attachment makes the whole bounty entry ineligible, even if the entry also includes a written explanation."));
+    result.append(list);
+    if (!media) result.append(node("p", values.has("project")
+      ? "Choose Internet Court on the task, or set its wallet under Manage this project → Project reviewer for future tasks. After posting, Internet Court verifies the public project, owner or operator, and a single funding receipt for the full reward."
+      : "Select Internet Court under “Who checks the work” when you post."));
     if (values.has("workerStake")) result.append(node("p", "The worker funds the stake when claiming. A positive jury award returns it to the worker. A zero award sends it to the task’s penalty recipient."));
   } catch {
     if (current === revision) result.replaceChildren(node("p", "The check could not load. Please try again."));

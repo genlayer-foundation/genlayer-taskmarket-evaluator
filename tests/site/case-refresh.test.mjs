@@ -28,6 +28,18 @@ async function openCase(record) {
 }
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();});
 
+it("states file limits while awaiting bounty entries and clears the note when judging starts",async()=>{
+  const record={phase:"tracked",bounty:{},milestones:[{milestone:"Prize",status:"Awaiting close of entries"}]};
+  const {status,list}=await openCase(record);
+  expect(status.textContent).toBe("Awaiting close of entries");
+  expect(JSON.stringify(list)).toContain("48 KiB");
+  expect(JSON.stringify(list)).toContain("cannot inspect images");
+  record.phase="evaluating";
+  record.milestones=[{...final,status:"Proposing"}];
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(JSON.stringify(list)).not.toContain("48 KiB");
+});
+
 it("shows a later Taskmarket payment on the open claim without attributing it to the jury",async()=>{
   const record={phase:"review",milestones:[final]};
   const {status,list,read}=await openCase(record);

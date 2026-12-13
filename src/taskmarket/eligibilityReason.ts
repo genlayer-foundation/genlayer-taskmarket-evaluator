@@ -15,3 +15,8 @@ export const eligibilityReasons = {
   agreement: ["Published agreement could not be verified", "Use an ordinary brief, or regenerate the full v2 agreement for this network, mode and exact reward."],
 } as const;
 export type EligibilityCode = keyof typeof eligibilityReasons;
+
+// Advisory only. A brief may mention an image without requiring an image submission.
+export function mentionsMedia(text: string) {
+  return /\b(?:png|jpe?g|gif|webp|svg|mp4|mov|mp3|wav|blender|blend|glb|gltf|stl|zip|pdf|screenshots?|illustrations?|images?|animations?|videos?|audio|logos?|wordmarks?|brand marks?|vector artwork)\b/i.test(text);
+}

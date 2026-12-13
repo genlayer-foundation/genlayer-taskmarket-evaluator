@@ -1,8 +1,9 @@
 import {settledBounty} from "./settled-bounty.mjs";
-import {eligibilityReasons} from "./eligibility-reasons.mjs";
+import * as guidance from "./eligibility-reasons.mjs";
 import {renderSettlement} from "./settlement.mjs";
 import {deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 
+const {eligibilityReasons} = guidance;
 const form = document.querySelector("#filters");
 const statusLine = document.querySelector("#status");
 const records = document.querySelector("#records");
@@ -139,7 +140,12 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   const decision = stage === "provisional" && ms.length === 1 ? milestoneLabel(ms[0]) : juryLabels[stage];
   card.append(meta, element("h2", decision), element("p", headline, "case-brief"));
   if (note) card.append(element("p", note));
-  if (stage === "enrolled" || stage === "submitted" || stage === "entries_open") {
+  if (["enrolled","entries_open"].includes(stage) && guidance.mentionsMedia?.(row.brief)) {
+    const consequence = stage === "entries_open" ?
+      "One unsupported attachment makes the whole bounty entry ineligible, even with a written explanation." :
+      "An unsupported attachment can prevent the jury from evaluating the submission.";
+    card.append(element("p", "The jury cannot inspect images, audio, video or binary attachments. " + consequence, "file-notice"));
+  } else if (stage === "enrolled" || stage === "submitted" || stage === "entries_open") {
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
   if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));

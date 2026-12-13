@@ -3,12 +3,13 @@ import {checkFaucetPosting} from "./faucetEvidence.js";
 import {parseUnits} from "viem";
 import {checkSettings, type PostingSettings, UnsupportedPosting} from "./eligibility.js";
 import {postedTerms} from "./postedTerms.js";
+import {mentionsMedia} from "./eligibilityReason.js";
 
 // These are buyer-facing suggestions, never financial eligibility tests.
 function evidenceNotes(text:string, automatic:boolean) {
   const notes:string[]=[];
-  if (/\b(?:png|jpe?g|gif|webp|mp4|mov|mp3|wav|blender|blend|glb|gltf|stl|zip|pdf|screenshot|illustration|video|audio)\b/i.test(text))
-    notes.push("The jury cannot inspect images, video, audio or binary attachments. If visual quality decides payment, choose a reviewer who can see the work.");
+  if (mentionsMedia(text))
+    notes.push("The jury cannot inspect images, audio, video or binary attachments. If payment depends on those files, choose an evaluator who can review them.");
   if (/\b(?:execute|run the tests?|playtest|sign in|log in|private repo(?:sitory)?|benchmark|reproduce|install)\b/i.test(text))
     notes.push("The judges cannot sign in or run programs. Require public test results that identify the exact version, author and date.");
   if (automatic && /\b(?:dashboards?|leaderboards?|genlayer (?:points|portal)|portal\.genlayer\.foundation|(?:points|rewards?) portal)\b/i.test(text))
