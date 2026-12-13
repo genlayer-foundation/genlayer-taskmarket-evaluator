@@ -248,6 +248,26 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertNotIn("score", row["rulings"][1])
         self.assertNotIn("result", row["rulings"][1])
 
+    def test_expiry_refund_preserves_jury_history_without_a_rejection(self):
+        job = self.job
+        job.pop("decision")
+        job["agreement"]["mode"] = "bounty"
+        job["completedAt"] = job["updated"]
+        job["settledOutsideCourt"] = True
+        job["judgments"] = [{"milestone":"Entry 1", "entryTx":"0x"+"1"*64, "tx":"0x"+"2"*64,
+                             "finalJuryIssue":"Finalized consensus did not accept the ruling"}]
+        receipt = job["settlement"]
+        receipt["kind"] = "refund"
+        receipt["recipient"] = "0x"+"3"*40
+        receipt["transfers"] = [{"role":"buyer_refund","recipient":receipt["recipient"],"units":receipt["units"]}]
+        self.save("expired", job)
+        row, = host.receipt_feed(self.db)["evaluations"]
+        self.assertEqual((row["verdict"], row["settledBy"], row["settlementKind"]), ("no_verdict", "taskmarket", "refund"))
+        self.assertEqual(row["settlement"]["transfers"], receipt["transfers"])
+        self.assertEqual(row["rulings"][0]["tx"], job["judgments"][0]["tx"])
+        self.assertNotIn("winner", row)
+        self.assertNotIn("result", row["rulings"][0])
+
     def test_public_milestone_reports_agreed_web_access(self):
         self.job["agreement"]["milestones"][0]["webDomains"] = ["docs.genlayer.com"]
         self.save("live", self.job)

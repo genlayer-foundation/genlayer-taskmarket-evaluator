@@ -80,9 +80,13 @@ export async function taskDetail(id: string) {
   if (t.id !== id) throw new Review("Task ID differs from the tracked ID");
   return t;
 }
-export async function indexedWorkerPayment(id: string) {
+export async function indexedSettlement(id: string) {
   const task = await json(id);
-  if (task.id !== id || task.chainId !== chainId || task.status !== "completed" || task.awards?.length !== 1) return;
+  if (task.id !== id || task.chainId !== chainId) return;
+  // Expiry has no award transaction in the index. It only prompts an onchain lookup.
+  if (task.mode === "bounty" && task.status === "expired" && task.evaluator === null &&
+      task.awards?.length === 0 && task.escrow?.booked === "0") return "expired" as const;
+  if (task.status !== "completed" || task.awards?.length !== 1) return;
   return hash.parse(task.awards[0].settlementTxHash);
 }
 const artifactId = z.object({ id: z.string().uuid(), displayOrder: z.number().int() });

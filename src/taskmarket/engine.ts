@@ -19,7 +19,7 @@ export type Ports = {
   envelopeFinalized?: (judgment: Judgment) => Promise<boolean>;
   relay: typeof tempo.relay;
   settlement: typeof tempo.settlement;
-  externalWorkerPayment?: typeof tempo.externalWorkerPayment;
+  externalSettlement?: typeof tempo.externalSettlement;
   recoverVerdict: typeof tempo.recoverVerdict;
   verifySent: typeof tempo.verifySent;
   observeDispute?: typeof tempo.observeDispute;
@@ -113,9 +113,9 @@ function paymentCheckDue(job:Job) {
 }
 
 async function reconcilePayment(job:Job, p:Ports, persist:()=>void) {
-  if (!p.externalWorkerPayment || !paymentCheckDue(job)) return false;
+  if (!p.externalSettlement || !paymentCheckDue(job)) return false;
   nextPaymentCheck.set(job.id, Date.now()+300_000);
-  const payment = await p.externalWorkerPayment(job,evidence.indexedWorkerPayment).catch(()=>undefined);
+  const payment = await p.externalSettlement(job,evidence.indexedSettlement).catch(()=>undefined);
   if (!payment) return false;
   Object.assign(job,payment,{settledOutsideCourt:true,phase:"settled"});
   nextPaymentCheck.delete(job.id);

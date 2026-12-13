@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keccak256, sha256, stringToBytes, parseAbi, encodeEventTopics, encodeAbiParameters } from "viem";
-import { collectBounty, collectEvidence } from "./evidence.js";
+import { collectBounty, collectEvidence, indexedSettlement } from "./evidence.js";
 import { discover } from "./inbox.js";
 import { example, fixtureAddress } from "./demo.js";
 import { verifiedPosting } from "./tempo.js";
@@ -33,6 +33,17 @@ const task = {
   hooks: [],
   platformFeeBps: 0,
 };
+it("uses the expiry index only to look for a cleared bounty with no award",async()=>{
+  const expired={...task,mode:"bounty",status:"expired",evaluator:null,awards:[],escrow:{booked:"0"}};
+  for (const fields of [{chainId:0},{id:digest("other")},{mode:"claim"},{evaluator},{awards:[{}]},{escrow:{booked:"1"}},{}]) {
+    vi.stubGlobal("fetch",async()=>Response.json({...expired,...fields}));
+    expect(await indexedSettlement(id)).toBe(Object.keys(fields).length ? undefined : "expired");
+  }
+  const settlementTxHash=digest("payout");
+  vi.stubGlobal("fetch",async()=>Response.json({...task,status:"completed",awards:[{settlementTxHash}]}));
+  expect(await indexedSettlement(id)).toBe(settlementTxHash);
+});
+
 function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "offline" | "sha" | "keccak", description = task.description, mode = "claim",
   policy?: keyof typeof bountyEntryIssues, generic?: {name:string; bytes?:Uint8Array}) {
   const contents = "A public guide.";

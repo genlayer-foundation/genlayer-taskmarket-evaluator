@@ -60,8 +60,14 @@ function validRecord(row, group) {
   if (!Number.isFinite(Date.parse(settled ? row.completedAt : row.updatedAt))) return false;
   if (settled) {
     if (row.settledBy === "taskmarket") {
-      if (row.settlementKind !== "payment" || row.settlement?.tx !== row.settlementTx ||
+      if (row.settlement?.tx !== row.settlementTx ||
           !["error","needs_review","no_verdict"].includes(row.verdict)) return false;
+      if (row.settlementKind === "refund") {
+        const legs = row.settlement?.transfers;
+        if (row.mode !== "bounty" || row.winner || row.winningEntry || row.marketAppeal || row.nativeDispute ||
+            !Array.isArray(legs) || legs.length !== 1 || legs[0]?.role !== "buyer_refund" ||
+            legs[0].units !== row.amountUnits || !/^0x[0-9a-f]{40}$/.test(legs[0].recipient)) return false;
+      }
     } else if (row.settledBy !== undefined && (row.settledBy !== "requester" || row.verdict !== "needs_review" ||
         row.settlementKind !== "refund" || !units.test(row.workerFeeUnits) || !transaction.test(row.timeoutTx))) return false;
     if (!transaction.test(row.settlementTx) || !["payment","refund"].includes(row.settlementKind) || !units.test(row.amountUnits)) return false;
@@ -124,7 +130,8 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   if (!inProgress && ms.length && ms.every(m => m.entryIssue)) category = "Bounty eligibility decision";
   if (buyerAction) category = "Escrow pending";
   if (stage === "no_verdict") category = "Jury review complete";
-  if (row.settledBy === "taskmarket") category = "Worker paid on Taskmarket";
+  if (row.settledBy === "taskmarket") category = row.settlementKind === "refund" ?
+    "Buyer refunded on Taskmarket" : "Worker paid on Taskmarket";
   if (["expired", "cancelled", "window_closed"].includes(stage)) category = "Closed without a payment verdict";
   meta.append(element("strong", category), element("span", network.label), time);
   const headline = row.brief.length <= 160 ? row.brief : row.brief.match(/^.{1,157}?[.!?](?=\s)/s)?.[0] ||
@@ -178,8 +185,11 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   });
   detail.append(items, link("Task on Taskmarket", network.task + row.id));
   if (row.settledBy === "taskmarket") {
-    card.append(element("p", "Taskmarket paid the worker " + money(row.amountUnits, network.token) +
-      " after the evaluator was removed. Internet Court issued no payment verdict."));
+    const amount = money(row.amountUnits, network.token);
+    card.append(element("p", (row.settlementKind === "refund"
+      ? "Taskmarket refunded " + amount + " to the buyer after the bounty expired."
+      : "Taskmarket paid the worker " + amount + " after the evaluator was removed.") +
+      " Internet Court issued no payment verdict."));
   } else if (row.settledBy === "requester") {
     card.append(element("p", "The buyer rejected the delivery after the evaluator timeout. " +
       money(row.workerFeeUnits, network.token) + " went to the worker as the agreed rejection fee and " +
@@ -261,8 +271,11 @@ function render() {
     const matchesDecision = delivery && delivery.evaluatorVerdict === row.verdict &&
       (!row.winningEntry || delivery.bounty?.winningEntry === row.winningEntry);
     const ms = milestones(row, snapshot || undefined);
+    // Older indexes promote a single failed entry to the whole refunded bounty.
+    // Keep that error on the entry. Expiry itself is not a jury verdict.
+    const refunded = row.settledBy === "taskmarket" && row.settlementKind === "refund";
     const final = caseOutcome({milestones:ms, evaluatorVerdict:snapshot?.evaluatorVerdict,
-      bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, row.verdict);
+      bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, refunded ? "no_verdict" : row.verdict);
     const submissionClosedAt = (snapshot || row).submissionClosedAt;
     const stage = final || juryStage(snapshot?.phase || row.phase, ms, submissionClosedAt);
     const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed", "no_verdict"].includes(stage);

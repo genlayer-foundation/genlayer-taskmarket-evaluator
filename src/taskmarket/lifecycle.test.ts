@@ -6,7 +6,7 @@ import {proofEvents,verifySettlement} from "./settlementProof.js";
 import {verifyPublicProject,verifyProjectFunding, type ChainProject} from "./projects.js";
 import {appealRecord,resolvedBy,observeDispute,settlementCall} from "./nativeDisputes.js";
 import {advance,advanceJobs,type Ports} from "./engine.js";
-import {externalWorkerPayment,settlement,type MarketState} from "./tempo.js";
+import {externalSettlement,locateBountyExpiry,settlement,type MarketState} from "./tempo.js";
 
 const buyer="0x8d1d58d5869b360156ce574239528226c80657bd",worker="0xfa3353b21e13e41f4e221ad6010ff782c7bcc390";
 const evaluator="0x1380a30dc76b58580101e240b80c25134944b20f", pool="0xb66af014c739246cf3c58da0afcab1339cb10b30";
@@ -45,16 +45,81 @@ describe("Taskmarket payments after evaluator removal",()=>{
       logs:[done,transfer(worker,1000000n)]} as unknown as TransactionReceipt;
     const s={task:{id,mode:bountyMode,status:4,worker,requester:buyer},config:{evaluator:zeroAddress},verdict:{issued:false}} as unknown as MarketState;
     const block={timestamp:101n,hash:r.blockHash};
-    const io={state:vi.fn(async()=>s),receipt:vi.fn(async()=>r),finalizedHeight:vi.fn(async()=>20n),block:vi.fn(async()=>block)};
+    const io={state:vi.fn(async()=>s),receipt:vi.fn(async()=>r),finalizedHeight:vi.fn(async()=>20n),block:vi.fn(async()=>block),
+      expiry:vi.fn(async()=>undefined)};
     const lookup=vi.fn(async()=>r.transactionHash);
     return {j,r,s,io,block,lookup};
   }
+  function expired() {
+    const e=example();
+    Object.assign(e.s.task,{status:5,worker:zeroAddress,reward:0n,stakeAmount:0n});
+    const expiry=parseAbi(["event TaskExpired(bytes32 indexed taskId,address indexed requester,uint256 refundAmount)"]);
+    const data=encodeAbiParameters([{type:"uint256"}],[1000000n]);
+    e.r.logs=[
+      {address:diamond,topics:encodeEventTopics({abi:expiry,eventName:"TaskExpired",args:{taskId:id,requester:buyer}}),data},
+      {address:diamond,topics:encodeEventTopics({abi:proofEvents,eventName:"EscrowReleased",args:{taskId:id}}),data},
+      transfer(buyer,1000000n),
+    ] as unknown as TransactionReceipt["logs"];
+    const located={transactionHash:e.r.transactionHash,blockNumber:e.r.blockNumber,blockHash:e.r.blockHash};
+    const io={...e.io,expiry:vi.fn(async()=>located)};
+    return {...e,io,located,lookup:vi.fn(async()=>"expired" as const)};
+  }
+  it("narrows the expiry search to one bounded query and refuses ambiguous events",async()=>{
+    const height=53490563n;
+    const match={blockNumber:height,transactionHash:digest("refund"),blockHash:digest("block")};
+    const getLogs=vi.fn().mockResolvedValueOnce([match]).mockResolvedValueOnce([match,match]);
+    const readContract=vi.fn(async({blockNumber}:{blockNumber:bigint})=>({id,mode:bountyMode,status:blockNumber>=height?5:3}));
+    const io={readContract,getLogs} as unknown as Parameters<typeof locateBountyExpiry>[3];
+    expect(await locateBountyExpiry(id,height-310000n,height+200000n,io)).toEqual(match);
+    const range=getLogs.mock.calls[0][0];
+    expect(range).toMatchObject({address:diamond,event:{name:"TaskExpired"},args:{taskId:id},strict:true});
+    expect(range.fromBlock).toBeLessThanOrEqual(height);
+    expect(range.toBlock).toBeGreaterThanOrEqual(height);
+    expect(range.toBlock-range.fromBlock).toBeLessThan(8192n);
+    expect(getLogs).toHaveBeenCalledTimes(1);
+    expect(await locateBountyExpiry(id,height-1n,height,io)).toBeUndefined();
+  });
+  it("records a full expiry refund without claiming the jury rejected the bounty",async()=>{
+    const {j,io,lookup,r}=expired();
+    const original=structuredClone(j.judgments);
+    const check=vi.fn((job:Job)=>externalSettlement(job,lookup,io));
+    const relay=vi.fn(),judge=vi.fn(),save=vi.fn();
+    const ports={externalSettlement:check,relay,judge} as unknown as Ports;
+    await advanceJobs([j],ports,save);
+    expect(j).toMatchObject({phase:"settled",settledOutsideCourt:true,completedAt:"1970-01-01T00:01:41.000Z",
+      settlement:{tx:r.transactionHash,kind:"refund",units:"1000000",recipient:buyer,
+        transfers:[{role:"buyer_refund",recipient:buyer,units:"1000000"}]}});
+    expect(j.judgments).toEqual(original);expect(j.decision).toBeUndefined();
+    await advanceJobs([j],ports,save);
+    expect(save).toHaveBeenCalledTimes(1);expect(check).toHaveBeenCalledTimes(1);
+    expect(relay).not.toHaveBeenCalled();expect(judge).not.toHaveBeenCalled();
+  });
+  it("does not infer a refund from the index, an incomplete receipt, or unrelated transfers",async()=>{
+    for (const change of [
+      ({j})=>{delete j.agreement.mode;},({j})=>{j.project={} as Job["project"];},
+      ({j})=>{j.decision=job().decision;},({s})=>{s.task.status=4;},
+      ({s})=>{s.verdict.issued=true;},({s})=>{s.config.evaluator=evaluator;},
+      ({s})=>{s.task.reward=1n;},({s})=>{s.task.requester=worker;},
+      ({r})=>{r.status="reverted";},({r})=>{r.logs.shift();},({r})=>{r.logs.splice(1,1);},
+      ({r})=>{r.logs[1].address=buyer;},({r})=>{r.logs[2].address=worker;},
+      ({r})=>{r.logs[1].data=encodeAbiParameters([{type:"uint256"}],[1n]);},
+      ({r})=>{r.logs[0].data=encodeAbiParameters([{type:"uint256"}],[1n]);},
+      ({r})=>{r.logs[0].topics[1]=digest("other task");},({r})=>{r.logs.pop();},
+      ({r})=>{r.logs[2]=transfer(worker,1000000n);},({r})=>{r.logs[2]=transfer(buyer,999999n);},
+      ({r})=>{r.logs.push(transfer(worker,1n));},({r})=>{r.logs.push(r.logs[0]);},
+      ({located})=>{located.blockNumber=21n;},({located})=>{located.blockHash=digest("fork");},
+      ({block})=>{block.timestamp=100n;},({block})=>{block.hash=digest("other");},
+    ] as Array<(e:ReturnType<typeof expired>)=>void>) {
+      const e=expired();change(e);
+      expect(await externalSettlement(e.j,e.lookup,e.io)).toBeUndefined();
+    }
+  });
   it("reports the recipient from a different entry without selecting a winner or signing anything",async()=>{
     const {j,io,lookup,r}=example();
     const original=structuredClone(j.judgments);
-    const check=vi.fn((job:Job)=>externalWorkerPayment(job,lookup,io));
+    const check=vi.fn((job:Job)=>externalSettlement(job,lookup,io));
     const relay=vi.fn(),judge=vi.fn(),save=vi.fn();
-    const ports={externalWorkerPayment:check,relay,judge} as unknown as Ports;
+    const ports={externalSettlement:check,relay,judge} as unknown as Ports;
     await advanceJobs([j],ports,save);
     expect(j).toMatchObject({phase:"settled",settledOutsideCourt:true,completedAt:"1970-01-01T00:01:41.000Z",
       settlement:{tx:r.transactionHash,transfers:[{role:"worker",recipient:worker,units:"1000000"}]}});
@@ -74,25 +139,25 @@ describe("Taskmarket payments after evaluator removal",()=>{
       ({block})=>{block.timestamp=100n;}, ({block})=>{block.hash=digest("other");},
     ] as Array<(e:ReturnType<typeof example>)=>void>) {
       const e=example();change(e);
-      expect(await externalWorkerPayment(e.j,e.lookup,e.io)).toBeUndefined();
+      expect(await externalSettlement(e.j,e.lookup,e.io)).toBeUndefined();
     }
     const {j,lookup,io,r}=example();
     r.logs.pop();
-    await expect(externalWorkerPayment(j,lookup,io)).rejects.toThrow(/OUSD receipt/);
+    await expect(externalSettlement(j,lookup,io)).rejects.toThrow(/OUSD receipt/);
   });
   it("preserves external claim payments without treating the first entry as a claim worker",async()=>{
     const {j,lookup,io,s}=example();
     delete j.agreement.mode;delete j.bountyDeadline;s.task.mode=claimMode;
     const paid=j.bountyEntries![1];delete j.bountyEntries;
-    expect(await externalWorkerPayment(j,lookup,io)).toBeUndefined();
+    expect(await externalSettlement(j,lookup,io)).toBeUndefined();
     j.evidence=paid;
-    expect((await externalWorkerPayment(j,lookup,io))?.settlement.recipient).toBe(worker);
+    expect((await externalSettlement(j,lookup,io))?.settlement.recipient).toBe(worker);
   });
   it("checks one overdue bounty per tick, leaving failed lookups unchanged and moving to the next case",async()=>{
     const jobs=["one","two"].map(key=>({...example().j,id:digest(key)}));
     const before=structuredClone(jobs),save=vi.fn();
     const check=vi.fn().mockRejectedValueOnce(new Error("index delayed")).mockResolvedValue(undefined);
-    const ports={externalWorkerPayment:check} as unknown as Ports;
+    const ports={externalSettlement:check} as unknown as Ports;
     await advanceJobs(jobs,ports,save);
     expect(check).toHaveBeenCalledTimes(1);
     await advanceJobs(jobs,ports,save);

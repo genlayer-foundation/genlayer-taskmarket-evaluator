@@ -16,9 +16,13 @@ function render(data) {
   const stage = juryStage(data.phase, data.milestones, data.submissionClosedAt);
   const closed = stage === "window_closed";
   const decisionLabel = data.milestones.length && data.milestones.every(m => m.entryIssue) ? "Bounty eligibility decision" : "Final jury decision";
-  const outsidePayment = data.phase === "settled" && !data.evaluatorVerdict &&
-    data.settlement?.transfers?.some(leg => leg.role === "worker") && !data.nativeDispute && !data.marketAppeal;
-  statusLine.textContent = outsidePayment ? "Worker paid on Taskmarket · " + (outcome ? juryLabels[outcome] : juryLabels.no_verdict) :
+  const outside = data.phase === "settled" && !data.evaluatorVerdict && !data.nativeDispute && !data.marketAppeal;
+  const legs = data.settlement?.transfers;
+  const outsidePayment = outside && legs?.some(leg => leg.role === "worker");
+  const expiryRefund = outside && data.bounty && !data.bounty.verdict && !data.bounty.winner && !data.bounty.winningEntry &&
+    validId(data.settlement?.tx) && legs?.length === 1 && legs[0].role === "buyer_refund";
+  statusLine.textContent = expiryRefund ? "Buyer refunded on Taskmarket · " + juryLabels.no_verdict :
+    outsidePayment ? "Worker paid on Taskmarket · " + (outcome ? juryLabels[outcome] : juryLabels.no_verdict) :
     closed ? juryLabels.window_closed :
     outcome ? decisionLabel + " · " + juryLabels[outcome] : juryLabels[stage];
   const content = JSON.stringify(data);
@@ -77,7 +81,9 @@ function render(data) {
     }
     list.append(card);
   }
-  if (outsidePayment) {
+  if (expiryRefund) {
+    list.append(el("p","Taskmarket refunded the buyer after the bounty expired. Internet Court issued no payment verdict."));
+  } else if (outsidePayment) {
     list.append(el("p","Tempo confirms the worker payout. The receipt lists the reward and any returned stake."));
   } else if (data.phase === "settled" && outcome === "needs_review")
     list.append(el("p", "The buyer rejected the delivery after the evaluator timeout. The settlement receipt shows the buyer’s refund and the worker’s rejection fee."));

@@ -51,9 +51,10 @@ function LinkHash({ value, base }: { value?: string; base?: string }) {
 function Detail({ j, mode }: { j: Entry; mode: Mode }) {
   const tempo = networks[mode].tx;
   const bounty = j.agreement.mode === "bounty";
-  const paid = j.settledOutsideCourt ? j.settlement : undefined;
+  const external = j.settledOutsideCourt ? j.settlement : undefined;
+  const refund = external?.kind === "refund";
   // Bounty evidence starts with the first submission, regardless of whom Taskmarket paid.
-  const matches = j.bountyEntries?.filter(e => paid ? e.worker === paid.recipient : e.submitTx === j.decision?.winningEntry);
+  const matches = j.bountyEntries?.filter(e => external ? !refund && e.worker === external.recipient : e.submitTx === j.decision?.winningEntry);
   const evidence = !bounty ? j.evidence : matches?.length === 1 ? matches[0] : undefined;
   const items = bounty && j.judgments.length
     ? j.judgments.map(r => ({ ...j.agreement.milestones[0], id:r.milestone }))
@@ -83,11 +84,12 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
           </b>
         </div>
         <div>
-          <small>{paid ? "Taskmarket payment" : j.requesterResolution ? "Worker rejection fee" : "Worker award"}</small>
-          <b>{paid ? ousd(paid.units, mode) : j.requesterResolution ? ousd(j.requesterResolution.workerFeeUnits, mode) : j.decision ? ousd(j.decision.awardUnits, mode) : "Pending"}</b>
+          <small>{refund ? "Taskmarket refund" : external ? "Taskmarket payment" : j.requesterResolution ? "Worker rejection fee" : "Worker award"}</small>
+          <b>{external ? ousd(external.units, mode) : j.requesterResolution ? ousd(j.requesterResolution.workerFeeUnits, mode) : j.decision ? ousd(j.decision.awardUnits, mode) : "Pending"}</b>
         </div>
       </div>
-      {paid && <p>Taskmarket paid the worker after the evaluator was removed. Internet Court issued no payment verdict.</p>}
+      {external && <p>{refund ? "Taskmarket refunded the buyer after the bounty expired." :
+        "Taskmarket paid the worker after the evaluator was removed."} Internet Court issued no payment verdict.</p>}
       <h3>{bounty ? "Bounty entries" : "Milestone rulings"}</h3>
       {bounty && <p>{j.agreement.milestones[0].rubric}</p>}
       {items.map((m, i) => {
@@ -115,7 +117,7 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
           </section>
         );
       })}
-      {j.message && !paid && (
+      {j.message && !external && (
         <p role="status" className="tm-alert">
           {j.message}
         </p>
@@ -154,7 +156,7 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
         )}
         <dt>Verdict transaction</dt>
         <dd>
-          {paid ? "No evaluator verdict" : <LinkHash value={j.evaluateTx} base={tempo} />}
+          {external ? "No evaluator verdict" : <LinkHash value={j.evaluateTx} base={tempo} />}
         </dd>
         <dt>Settlement receipt</dt>
         <dd>

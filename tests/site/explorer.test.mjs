@@ -34,6 +34,30 @@ it("distinguishes a failed jury's placeholder zero from a verified zero on a rej
   expect(entries[3]).toContain("Final jury score · 95/100");
 });
 
+it("keeps the original unscored jury alongside a verified expiry refund",async()=>{
+  const hash=n=>"0x"+n.repeat(64);
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:hash("1"),brief:"Summary",completedAt:"2026-12-12T13:41:57Z",settledBy:"taskmarket",verdict:"error",
+    settlementKind:"refund",settlementTx:hash("4"),amountUnits:"2000000",
+    settlement:{tx:hash("4"),transfers:[{role:"buyer_refund",recipient:"0x"+"5".repeat(40),units:"2000000"}]},
+    rulings:[{milestone:"Entry 1",entryTx:hash("2"),tx:hash("3"),bradburyPhase:3,rubric:"Summarize",priceUnits:"2000000"},
+      {milestone:"Entry 2",entryTx:hash("6"),tx:hash("7"),result:"error",reason:"Page unavailable",rubric:"Summarize",priceUnits:"2000000"}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:""});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({version:1,evaluations:[row]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("1 record"));
+  const card=JSON.stringify(roots.get("#records"));
+  expect(card).toContain("Buyer refunded on Taskmarket");
+  expect(card).toContain("No payment verdict");
+  expect(card).toContain("Page unavailable");
+  expect(card).toContain("Buyer refund · 2 OUSD");
+  expect(card).toContain(hash("3"));expect(card).toContain(hash("4"));
+  expect(card).not.toMatch(/Worker paid|paid the worker|rejected the delivery|Final jury score/);
+});
+
 it("handles the shared web and faucet notice without assuming a buyer declared web domains",async()=>{
   const row={network:"tempo-mainnet",venue:"taskmarket",id:"0x"+"7".repeat(64),
     reasonCode:"web",updatedAt:new Date().toISOString()};

@@ -319,19 +319,70 @@ export function canCheckExternalPayment(job: Job) {
     Number.isSafeInteger(deadline) && deadline > 0 && Date.now() > deadline);
 }
 
-const paymentReads = {state,receipt,finalizedHeight,
+// Taskmarket omits the expiry hash from the award list. Narrow the historical
+// search to one bounded log query. A missing archive read never proves a refund.
+export async function locateBountyExpiry(id:Hash, fromBlock:bigint, toBlock:bigint, io=client) {
+  if (fromBlock > toBlock) return;
+  while (toBlock-fromBlock >= 8192n) {
+    const mid = (fromBlock+toBlock)/2n;
+    const task = await io.readContract({...at,functionName:"getTask",args:[id],blockNumber:mid});
+    if (task.id !== id || task.mode !== bountyMode) return;
+    if (task.status === 5) toBlock = mid;
+    else fromBlock = mid+1n;
+  }
+  const logs = await io.getLogs({address:diamond,event:events[7],args:{taskId:id},fromBlock,toBlock,strict:true});
+  if (logs.length !== 1) return;
+  const {transactionHash,blockNumber,blockHash} = logs[0];
+  return {transactionHash,blockNumber,blockHash};
+}
+
+const paymentReads = {state,receipt,finalizedHeight,expiry:locateBountyExpiry,
   block:async (blockNumber:bigint) => {
     const {hash,timestamp} = await client.getBlock({blockNumber});
     return {hash,timestamp};
   }};
 
+// A TaskExpired refund is distinct from a rejection. Require the exact full
+// return to the original buyer, with no court decision, stake or project pool.
+async function externalExpiry(job:Job, io:typeof paymentReads) {
+  const e=job.evidence!;
+  if (job.agreement.mode !== "bounty" || job.project || job.workerStake || e.chainId !== chainId ||
+      e.taskId !== job.id || e.diamond.toLowerCase() !== diamond.toLowerCase()) return;
+  const s=await io.state(job.id,"finalized");
+  if (s.task.id !== job.id || s.task.mode !== bountyMode || s.task.status !== 5 ||
+      s.task.reward !== 0n || s.task.stakeAmount !== 0n || s.task.worker !== zeroAddress ||
+      s.verdict.issued || s.config.evaluator !== zeroAddress || s.project ||
+      address.parse(s.task.requester) !== e.requester) return;
+  const from=BigInt(e.submitBlock), tip=await io.finalizedHeight();
+  const log=await io.expiry(job.id,from,tip);
+  if (!log || log.blockNumber < from || log.blockNumber > tip) return;
+  const [r,block]=await Promise.all([io.receipt(log.transactionHash),io.block(log.blockNumber)]);
+  const time=Number(block.timestamp)*1000;
+  if (r.status !== "success" || r.transactionHash !== log.transactionHash || r.blockNumber !== log.blockNumber ||
+      r.blockHash !== log.blockHash || r.blockHash !== block.hash || time <= job.bountyDeadline!) return;
+  const logs=r.logs.filter(l=>l.address.toLowerCase()===diamond.toLowerCase());
+  const expired=parseEventLogs({abi:events,eventName:"TaskExpired",logs});
+  const released=parseEventLogs({abi:proofEvents,eventName:"EscrowReleased",logs});
+  const outgoing=parseEventLogs({abi:proofEvents,eventName:"Transfer",logs:r.logs.filter(l=>l.address.toLowerCase()===token)})
+    .filter(l=>l.args.from.toLowerCase()===diamond.toLowerCase());
+  const units=job.agreement.rewardUnits, amount=BigInt(units);
+  if (expired.length !== 1 || expired[0].args.taskId !== job.id || address.parse(expired[0].args.requester) !== e.requester ||
+      expired[0].args.refundAmount !== amount || released.length !== 1 || released[0].args.taskId !== job.id ||
+      released[0].args.amount !== amount || outgoing.length !== 1 || outgoing[0].args.value !== amount ||
+      address.parse(outgoing[0].args.to) !== e.requester || parseEventLogs({abi:proofEvents,eventName:"TaskCompleted",logs}).length) return;
+  const settlement:Settlement={tx:r.transactionHash,block:String(r.blockNumber),recipient:e.requester,kind:"refund",units,
+    transfers:[{role:"buyer_refund",recipient:e.requester,units}]};
+  return {settlement,completedAt:new Date(time).toISOString()};
+}
+
 // Use the index only as a receipt locator. The finalized task and the original
 // submissions identify the recipient, independently of any jury score.
-export async function externalWorkerPayment(job: Job, lookup: (id: string) => Promise<Hash | undefined>, io=paymentReads) {
+export async function externalSettlement(job: Job, lookup: (id: string) => Promise<Hash | "expired" | undefined>, io=paymentReads) {
   const evidence = job.evidence;
   if (!evidence || !canCheckExternalPayment(job)) return;
   const tx = await lookup(job.id);
   if (!tx) return;
+  if (tx === "expired") return externalExpiry(job,io);
   const [s, r, tip] = await Promise.all([io.state(job.id,"finalized"),io.receipt(tx),io.finalizedHeight()]);
   const bounty = job.agreement.mode === "bounty";
   if (s.task.id !== job.id || s.task.status !== 4 || s.task.mode !== (bounty ? bountyMode : claimMode) ||

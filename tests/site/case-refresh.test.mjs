@@ -93,6 +93,15 @@ it("distinguishes a finalized evidence limitation from a rejection or an unpaid 
   expect(JSON.stringify(list)).not.toMatch(/Verified transfers|will retry/);
 });
 
+it("shows a verified external expiry refund without turning it into a jury rejection",async()=>{
+  const record={phase:"settled",bounty:{deadline:Date.now()-1},milestones:[final],
+    settlement:{tx:hash("3"),transfers:[{role:"buyer_refund",recipient:"0x"+"4".repeat(40),units:"2000000"}]}};
+  const {status,list}=await openCase(record);
+  expect(status.textContent).toBe("Buyer refunded on Taskmarket · No payment verdict");
+  expect(JSON.stringify(list)).toContain("Buyer refund · 2 OUSD");
+  expect(JSON.stringify(list)).not.toMatch(/worker payout|rejected the delivery|Check Taskmarket for/);
+});
+
 it("keeps polling immediately for incomplete jury history or a live decision",async()=>{
   const record={phase:"review",milestones:[{...final,juryStale:true}]};
   const {read}=await openCase(record);
