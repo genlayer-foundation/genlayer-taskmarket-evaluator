@@ -202,17 +202,31 @@ function unavailableCard(row) {
   return card;
 }
 
+// The public feed groups missing faucet logs and invalid domain lists under
+// "web". Only the local draft checker has the brief to distinguish them.
+const postingReasons = {
+  ...eligibilityReasons,
+  web: [
+    "Web evidence missing or unsupported",
+    "If the bounty requires working faucets, name a public dispensing log in the brief and require faucets.json. A working link alone cannot prove that a faucet sent tokens.",
+    "If you restrict sources with “Web evidence”, list one to eight distinct public hostnames and cite up to three HTTPS pages on those hosts."
+  ]
+};
+
 function postingCard(row) {
   const card = element("article", undefined, "case");
   card.dataset.key = caseKey(row);
   const meta = element("div", undefined, "case-meta");
   meta.append(element("strong", "Outside service terms"), element("span", networks[row.network].label));
-  const [title, nextStep] = eligibilityReasons[row.reasonCode];
+  const [title, ...steps] = postingReasons[row.reasonCode];
   card.append(meta, element("h2", title), element("p", "The assignment reached Internet Court. A jury case could not open under these terms."),
-    element("p", nextStep));
+    ...steps.map(step => element("p", step)));
   const links = element("div", undefined, "case-links");
-  links.append(link("View posting on Taskmarket", networks[row.network].task + row.id),
-    link("Check a revised posting", "/assets/check-posting.html"), link("Link to this assignment", "/explorer?case=" + row.id + "&network=" + row.network));
+  const checker = "/assets/check-posting.html?network=" + row.network;
+  links.append(link("View posting on Taskmarket", networks[row.network].task + row.id));
+  if (row.reasonCode === "web" || row.reasonCode === "faucet")
+    links.append(link("See the faucet evidence format", checker + "#faucet-evidence"));
+  links.append(link("Check a revised posting", checker), link("Link to this assignment", "/explorer?case=" + row.id + "&network=" + row.network));
   card.append(links);
   return card;
 }
@@ -221,7 +235,7 @@ function withinScope(row) {
   if (row.reasonCode && Date.now() - Date.parse(row.updatedAt) > 600_000) return false;
   const id = params.get("case"), network = params.get("network"), venue = params.get("venue");
   const q = (params.get("q") || "").trim().toLowerCase();
-  const terms = row.reasonCode ? eligibilityReasons[row.reasonCode] : [row.brief, ...row.rulings.map(r => r.milestone)];
+  const terms = row.reasonCode ? postingReasons[row.reasonCode] : [row.brief, ...row.rulings.map(r => r.milestone)];
   return (!id || id.toLowerCase() === row.id.toLowerCase()) && (!network || network === row.network) &&
     (!venue || venue === row.venue) && (!q || [row.id, ...terms].some(s => s.toLowerCase().includes(q)));
 }

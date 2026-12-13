@@ -3,6 +3,14 @@ import {eligibilityReasons} from "./eligibility-reasons.mjs";
 const form = document.getElementById("posting");
 const result = document.getElementById("result");
 const button = document.getElementById("check");
+const guide = document.getElementById("faucet-evidence");
+const linkedNetwork = new URLSearchParams(location.search).get("network");
+if (linkedNetwork === "tempo-mainnet" || linkedNetwork === "tempo-testnet")
+  form.elements.network.value = linkedNetwork;
+if (location.hash === "#faucet-evidence" && guide) {
+  guide.open = true;
+  form.elements.mode.value = "bounty";
+}
 let revision = 0;
 function node(tag, text) {
   const element = document.createElement(tag);
@@ -26,6 +34,7 @@ form.addEventListener("submit", async event => {
     if (!preview.eligible) {
       const [title, nextStep] = eligibilityReasons[preview.code];
       result.replaceChildren(node("h2", title), node("p", nextStep));
+      if (preview.code === "faucet" && guide) guide.open = true;
       return;
     }
     const list = node("ul", "");

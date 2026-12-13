@@ -10,6 +10,39 @@ function element(tag) {
 }
 afterEach(()=>{ vi.unstubAllGlobals(); vi.resetModules(); });
 
+it("handles the shared web and faucet notice without assuming a buyer declared web domains",async()=>{
+  const row={network:"tempo-mainnet",venue:"taskmarket",id:"0x"+"7".repeat(64),
+    reasonCode:"web",updatedAt:new Date().toISOString()};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:"?verdict=ineligible&q=faucet"});
+  vi.stubGlobal("setInterval",vi.fn());
+  const read=vi.fn(async()=>({ok:true,json:async()=>({version:1,evaluations:[],eligibility:[row]})}));
+  vi.stubGlobal("fetch",read);
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("1 record"));
+  const card=JSON.stringify(roots.get("#records"));
+  expect(card).not.toContain("Unsupported web evidence declaration");
+  expect(card).toContain("dispensing log");
+  expect(card).toContain("faucets.json");
+  expect(card).toContain("hostnames");
+  expect(card).toContain("/assets/check-posting.html?network=tempo-mainnet#faucet-evidence");
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0][0]).toBe("/completed.json");
+});
+
+it("opens the faucet guide and checks a bounty on the payment network the buyer followed",async()=>{
+  const guide={open:false};
+  const form={elements:{network:{value:"tempo-mainnet"},mode:{value:"claim"}},addEventListener(){}};
+  const controls={posting:form,check:{},result:{},"faucet-evidence":guide};
+  vi.stubGlobal("document",{getElementById:id=>controls[id]});
+  vi.stubGlobal("location",{search:"?network=tempo-testnet",hash:"#faucet-evidence"});
+  await import("../../site/assets/check-posting.mjs");
+  expect(guide.open).toBe(true);
+  expect(form.elements.network.value).toBe("tempo-testnet");
+  expect(form.elements.mode.value).toBe("bounty");
+});
+
 it("filters fully exhausted jury attempts separately from work still in progress",async()=>{
   const h=n=>"0x"+n.repeat(64);
   const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
