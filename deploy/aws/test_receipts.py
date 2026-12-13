@@ -106,6 +106,25 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertEqual(feed["closed"][0]["phase"],"window_closed")
         self.assertFalse(feed["inProgress"] or feed["evaluations"])
 
+    def test_failed_jury_has_no_public_score_but_a_real_zero_is_preserved(self):
+        job = copy.deepcopy(self.job)
+        job["agreement"]["mode"] = "bounty"
+        job["phase"] = "review"
+        job.pop("settlement")
+        job.pop("decision")
+        prize = job["judgments"][0]
+        job["judgments"] = [
+            dict(prize, milestone="Entry " + str(i), entryTx="0x" + str(i)*64,
+                 result=dict(prize["result"], verdict=verdict, success=success, score=0))
+            for i, (verdict, success) in enumerate([("error", False), ("reject", True)], 1)]
+        self.save("failed-read", job)
+        row, = host.receipt_feed(self.db)["unsettled"]
+        failed, rejected = row["rulings"]
+        self.assertEqual(failed["result"], "error")
+        self.assertEqual(failed["reason"], prize["result"]["reasoning"])
+        self.assertNotIn("score", failed)
+        self.assertEqual(rejected["score"], 0)
+
     def test_contradictory_checksums_are_visible_without_a_fabricated_ruling(self):
         job = copy.deepcopy(self.job)
         job["agreement"]["mode"] = "bounty"

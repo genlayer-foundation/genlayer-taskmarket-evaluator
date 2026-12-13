@@ -90,7 +90,8 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
             <p>{m.rubric}</p>
             {r?.result && (
               <p>
-                <b>{r.result.verdict.replace("_", " ")}</b> · {r.result.score}/100 · {r.result.reasoning}
+                <b>{r.result.verdict.replace("_", " ")}</b> ·{" "}
+                {r.result.success && r.result.verdict !== "error" ? r.result.score + "/100" : "No verified score"} · {r.result.reasoning}
               </p>
             )}
             <small>

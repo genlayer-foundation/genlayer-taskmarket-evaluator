@@ -10,6 +10,30 @@ function element(tag) {
 }
 afterEach(()=>{ vi.unstubAllGlobals(); vi.resetModules(); });
 
+it("distinguishes a failed jury's placeholder zero from a verified zero on a rejected entry",async()=>{
+  const hash=n=>"0x"+n.repeat(64);
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:hash("1"),brief:"Summary",phase:"review",rewardUnits:"1000000",updatedAt:"2026-12-12T00:00:00Z",
+    rulings:["error","reject","error","approve"].map((result,i)=>({
+      milestone:"Entry "+i,rubric:"Write a summary",priceUnits:"1000000",entryTx:hash(String(i+2)),tx:hash(String(i+6)),
+      result,reason:"Recorded reasoning",score:[0,0,undefined,95][i]
+    }))};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:""});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async url=>({ok:url==="/completed.json",json:async()=>({version:1,evaluations:[],inProgress:[row]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("1 record"));
+  const entries=roots.get("#records").querySelectorAll("li").map(item=>JSON.stringify(item));
+  for (const i of [0,2]) {
+    expect(entries[i]).not.toContain("Final jury score");
+    expect(entries[i]).toContain("No verified score");
+  }
+  expect(entries[1]).toContain("Final jury score · 0/100");
+  expect(entries[3]).toContain("Final jury score · 95/100");
+});
+
 it("handles the shared web and faucet notice without assuming a buyer declared web domains",async()=>{
   const row={network:"tempo-mainnet",venue:"taskmarket",id:"0x"+"7".repeat(64),
     reasonCode:"web",updatedAt:new Date().toISOString()};

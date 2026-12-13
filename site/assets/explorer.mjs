@@ -169,7 +169,10 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
       for (const receipt of rulingLinks(m)) item.append(link(receipt.label, receipt.url));
     if (transaction.test(r.entryTx)) {
       item.append(link(r.entryTx === row.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry", network.tx + r.entryTx));
-      if (Number.isInteger(r.score)) item.append(element("p","Final jury score · " + r.score + "/100"));
+      // Older public feeds include a numeric placeholder even when the jury failed.
+      if (r.result === "error") item.append(element("p","No verified score"));
+      else if (["approve","reject"].includes(r.result) && Number.isInteger(r.score) && r.score >= 0 && r.score <= 100)
+        item.append(element("p","Final jury score · " + r.score + "/100"));
     }
     items.append(item);
   });

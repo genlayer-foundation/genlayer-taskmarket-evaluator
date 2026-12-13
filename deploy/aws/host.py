@@ -316,7 +316,9 @@ def receipt_feed(database, chain=42431):
                 if row.get("mode") == "bounty" and not j.get("tx") and j.get("entryIssue") in BOUNTY_ENTRY_ISSUES:
                     ruling["entryIssue"] = j["entryIssue"]
                 if j.get("result"):
-                    ruling["score"] = j["result"]["score"]
+                    result = j["result"]
+                    if j.get("tx") and result.get("success") is True and result["verdict"] in ("approve", "reject"):
+                        ruling["score"] = result["score"]
                 elif row.get("rankingProof") == "perfect-tiebreak" and j.get("finalJuryIssue") and j.get("replaces") and j.get("tx"):
                     ruling["unscored"] = True
             if terms.get("webDomains"):
