@@ -25,6 +25,10 @@ function participants(job: Job) {
   return [...new Set([job.evidence!.requester, ...(job.bountyEntries ?? [job.evidence!]).map(e => e.worker)])];
 }
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+function needsHistory(m: CaseMilestone) {
+  return m.bradburyPhase === 3 && m.status === "Finalized" &&
+    (!m.rounds?.length || m.juryStale || m.refreshPending);
+}
 
 // Describe delivery separately from the jury decision. Only fixed public
 // phases can leave the worker. Never publish journal messages or CLI output.
@@ -87,6 +91,7 @@ export function noticeIO(): IO {
 
 export class CaseNotices {
   private working = new Map<string, Promise<void>>();
+  private historyCursor = new Map<Hash, number>();
   private nextBackfill = 0;
   private backfill?: Promise<void>;
   private sending = new Map<string, Promise<void>>();
@@ -160,7 +165,7 @@ export class CaseNotices {
       this.sendNext();
     }
   }
-  private async milestone(job: Job, j: Judgment, previous?: CaseMilestone): Promise<CaseMilestone> {
+  private async milestone(job: Job, j: Judgment, previous?: CaseMilestone, repairTx?: Hash): Promise<CaseMilestone> {
     if (j.entryIssue) return {milestone:j.milestone, status:"Ineligible entry", entryIssue:j.entryIssue};
     const tx = j.tx ?? (previous?.tx===j.replaces?.tx ? undefined : previous?.tx) ?? await this.io.id(j);
     if (!tx && j.replaces) return {milestone:j.milestone,status:"Awaiting replacement jury"};
@@ -172,8 +177,18 @@ export class CaseNotices {
       return { ...previous, ...archived, status: "Finalized", result: { verdict: j.result.verdict, reasoning: j.result.reasoning.slice(0,6000) } };
     }
     const identity = { milestone: j.milestone, tx, evmTx: j.evmTx, bradburyPhase: 3 as const };
-    if (j.result && previous?.tx === tx && previous.status === "Finalized" && previous.result &&
-        previous.rounds?.length && !previous.juryStale && !previous.refreshPending) return { ...previous, ...identity };
+    // A finalized round history is immutable even if consensus produced no score.
+    // The evaluator may finish verifying its result after the public status changed.
+    if (previous?.tx === tx && previous.bradburyPhase === 3 && previous.status === "Finalized" &&
+        (!needsHistory(previous) || tx !== repairTx)) {
+      const cached = { ...previous, ...identity };
+      if (j.result) {
+        cached.result = { verdict: j.result.verdict, reasoning: j.result.reasoning.slice(0,6000) };
+        const history = decisionHistory(previous.history ?? [], cached);
+        if (history.length) cached.history = history;
+      }
+      return cached;
+    }
     const observation = await this.io.observe(tx).catch(() => undefined);
     if (!observation) {
       if (previous?.tx === tx) return {...previous, ...identity, ...(previous.quote && {quoteStale:true}), refreshPending:true};
@@ -213,10 +228,12 @@ export class CaseNotices {
     if (job.evidence && ["settled","disputed","review"].includes(job.phase)) {
       if (!previous && !pending && !archive && !settlement && !job.nativeDispute) return;
       const recipients = participants(job);
-      const complete = previous?.milestones.every(m => {
+      const complete = previous?.milestones.every((m,i) => {
+        const j = job.judgments[i];
+        if (j?.tx && (j.tx !== m.tx || (j.result && !m.result) || (j.result?.success && m.score !== j.result.score))) return false;
         if (!m.tx) return job.message !== "Evaluation deadline passed" || m.status === "Evaluator deadline passed";
         if (!m.bradburyPhase) return false;
-        if (m.bradburyPhase === 3 && m.status === "Finalized" && (!m.rounds?.length || m.juryStale || m.refreshPending)) return false;
+        if (needsHistory(m)) return false;
         if (archive) return m.status === "Finalized";
         return m.status === "Canceled" || (m.status === "Finalized" &&
           (!m.result || recipients.every(w => this.handled(job.id, "final:" + m.tx, w))));
@@ -228,8 +245,15 @@ export class CaseNotices {
     }
     const submissionClosedAt = job.phase === "tracked" ? job.submissionClosedAt : undefined;
     const faucetDomains = job.faucetReportUrl ? [new URL(job.faucetReportUrl).hostname] : undefined;
+    // Rotate one historical repair per case per tick. New transactions, live
+    // decisions and appeal windows must never wait behind a large old bounty.
+    const stale = previous?.milestones.filter(m => m.tx && needsHistory(m)) ?? [];
+    const cursor = this.historyCursor.get(job.id) ?? 0;
+    const repairTx = stale.length ? stale[cursor % stale.length].tx : undefined;
+    if (repairTx) this.historyCursor.set(job.id, cursor + 1);
+    else this.historyCursor.delete(job.id);
     const milestones: CaseMilestone[] = job.evidence ? await Promise.all(job.judgments.map(async j => {
-      const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone));
+      const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone), repairTx);
       const domains = faucetDomains ?? (j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find(m => m.id === j.milestone))?.webDomains;
       const evidenceLimited = job.juryPolicy === "proposal-review/v4" && record.result?.verdict === "error" &&
         record.result.reasoning.startsWith("The agreed files cannot establish: ");

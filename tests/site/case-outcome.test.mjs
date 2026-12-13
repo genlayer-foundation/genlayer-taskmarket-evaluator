@@ -6,13 +6,33 @@ const milestone = verdict => ({ status:"Finalized", result:{verdict} });
 const mixed = [milestone("approve"), milestone("reject")];
 
 describe("case and explorer verdicts", () => {
+  it("explains an exhausted replacement on claims and bounties without suggesting a payment or another jury", () => {
+    const closed={status:"Finalized",tx:"replacement",originalJury:"prior",rounds:[{result:2}]};
+    const claim={phase:"review",milestones:[closed]};
+    expect(juryStage("review",claim.milestones)).toBe("no_verdict");
+    expect(deliveryNote(claim)).toContain("Both juries");
+    expect(deliveryNote(claim)).not.toMatch(/paid|refund|rejected/i);
+    const entries=[{status:"Ineligible entry",entryIssue:"Size"},...mixed,{...closed,rounds:[{result:5}]}];
+    expect(juryStage("review",entries)).toBe("no_verdict");
+    expect(deliveryNote({...claim,bounty:{},milestones:entries})).toContain("missing score");
+    for (const change of [{tx:undefined},{tx:"prior"},{originalJury:undefined},{refreshPending:true},{juryStale:true},{rounds:[]},{result:{verdict:"reject"}}]) {
+      expect(juryStage("review",[{...closed,...change}])).toBe("paused");
+    }
+    expect(juryStage("evaluating",[closed])).toBe("finalizing");
+    expect(juryStage("window_closed",[closed])).toBe("window_closed");
+    expect(juryStage("review",[closed,{status:"Committing"}])).toBe("paused");
+    expect(deliveryNote({...claim,milestones:[closed,{status:"Committing"}]})).toBeUndefined();
+    for (const override of [{settlement:{}},{marketAppeal:{}},{nativeDispute:{}},{bounty:{winner:"known"}},{evaluatorVerdict:"reject"}]) {
+      expect(deliveryNote({...claim,...override})).toBeUndefined();
+    }
+  });
   it("distinguishes a pending verdict delivery from an incomplete ranking", () => {
     const pending = {phase:"verdict_processing",evaluatorVerdict:"approve",milestones:mixed};
     expect(caseOutcome(pending)).toBe("approve");
     expect(deliveryNote(pending)).toContain("Payment is unconfirmed");
     for (const change of [{settlement:{}},{marketAppeal:{}},{phase:"settled"},{phase:"unknown"},{phase:"toString"}])
       expect(deliveryNote({...pending,...change})).toBeUndefined();
-    const entry = {originalJury:"previous",status:"Finalized",rounds:[{result:2}]};
+    const entry = {tx:"replacement",originalJury:"previous",status:"Finalized",rounds:[{result:2}]};
     const held = {phase:"review",bounty:{},milestones:[entry,...mixed]};
     expect(deliveryNote(held)).toContain("missing score");
     expect(deliveryNote({...held,phase:"window_closed"})).toBeUndefined();

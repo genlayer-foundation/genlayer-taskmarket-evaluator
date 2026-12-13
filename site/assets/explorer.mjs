@@ -123,6 +123,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   let category = inProgress ? "Case in progress" : "Final jury decision";
   if (!inProgress && ms.length && ms.every(m => m.entryIssue)) category = "Bounty eligibility decision";
   if (buyerAction) category = "Escrow pending";
+  if (stage === "no_verdict") category = "Jury review complete";
   if (row.settledBy === "taskmarket") category = "Worker paid on Taskmarket";
   if (["expired", "cancelled", "window_closed"].includes(stage)) category = "Closed without a payment verdict";
   meta.append(element("strong", category), element("span", network.label), time);
@@ -135,7 +136,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
   if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));
-  if (stage === "window_closed")
+  if (stage === "window_closed" || (stage === "no_verdict" && !row.settlementTx))
     card.append(link("Check escrow status on Taskmarket", network.task + row.id));
   if (row.winner) card.append(element("p", (stage === "window_closed" ? "Jury selection · " : "Winning worker · ") + row.winner));
   if (row.rankingProof === "perfect-tiebreak") card.append(element("p", "The winner earned 100/100 and submitted before every entry whose jury closed without a score."));
@@ -247,7 +248,7 @@ function render() {
       bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, row.verdict);
     const submissionClosedAt = (snapshot || row).submissionClosedAt;
     const stage = final || juryStage(snapshot?.phase || row.phase, ms, submissionClosedAt);
-    const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed"].includes(stage);
+    const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed", "no_verdict"].includes(stage);
     if (!decision || decision === stage || (decision === "in_progress" && inProgress))
       visible.push({row, stage, ms, inProgress, submissionClosedAt, note:deliveryNote(matchesDecision ? delivery : snapshot),
         stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});

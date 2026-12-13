@@ -35,7 +35,10 @@ function render(data) {
     const card = el("article", ""); card.className = "live-milestone";
     card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",m.entryIssue || evidenceLabel(m.webDomains)));
     if (validId(m.originalJury)) {
-      card.append(el("p","The first jury closed without a verdict. One replacement jury can review the same submission under the original rules."),
+      const replacement = m.status === "Awaiting replacement jury" ? "A replacement jury is pending."
+        : m.status === "Finalized" ? "The replacement jury has finished its review."
+        : "This is the replacement jury.";
+      card.append(el("p","The first jury closed without a verdict. " + replacement + " The original evidence and rules still apply."),
         link("View the original jury","https://scan.bradbury.genlayer.com/tx/" + m.originalJury));
     }
     if (m.refreshPending) card.append(el("p","Last observed ruling. Reconnecting to Bradbury. Open the ruling to check the current appeal status."));

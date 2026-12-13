@@ -8,6 +8,82 @@ import type { Job } from "./model.js";
 import type { LiveRuling } from "./bradbury.js";
 
 describe("participant appeal notices", () => {
+  it("keeps a verified final jury without a score across refreshes and a worker restart", async () => {
+    const db = new Journal(":memory:");
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.phase = "evaluating";
+      delete job.decision;
+      delete job.settlement;
+      const {tx,evmTx,milestone,result} = job.judgments[0];
+      job.judgments = [{tx,evmTx,milestone,bradburyPhase:3}];
+      const round = {index:0,committed:1,revealed:1,result:2,jurors:[{address:job.evidence!.worker,vote:2}]};
+      const io = {base:"https://court.example", now:Date.now, id:vi.fn(), reasons:vi.fn(), send:vi.fn(),
+        observe:vi.fn(async ():Promise<LiveRuling> => ({status:"Finalized",decision:"1",deadline:123,rounds:[round]})),
+        publish:vi.fn(async (_record:LiveCase) => {})};
+      const first = new CaseNotices(db,io);
+      await first.update(job); await first.drain();
+      const afterRestart = new CaseNotices(db,io);
+      io.observe.mockRejectedValueOnce(new Error("RPC unavailable"));
+      await afterRestart.update(job); await afterRestart.drain();
+      expect(io.observe).toHaveBeenCalledTimes(1);
+      expect(io.publish).toHaveBeenCalledTimes(1);
+      expect(io.publish.mock.lastCall![0].milestones[0].result).toBeUndefined();
+      expect(job.judgments[0].result).toBeUndefined();
+      // The next transaction must have its own observation and no inherited results.
+      const replacement = ("0x"+"7".repeat(64)) as Job["id"];
+      job.judgments[0] = {tx:replacement,milestone,bradburyPhase:3,replaces:{tx:tx!,evmTx:evmTx!,rotations:5}};
+      await afterRestart.update(job);
+      expect(io.publish.mock.lastCall![0].milestones[0]).toMatchObject({tx:replacement,status:"Checking Bradbury",originalJury:tx});
+      io.observe.mockResolvedValue({status:"Finalized",decision:"1",deadline:321,rounds:[{...round,result:1}]});
+      job.phase = "review";
+      await afterRestart.update(job);
+      expect(io.publish.mock.lastCall![0].milestones[0].result).toBeUndefined();
+      job.judgments[0].result = result;
+      await afterRestart.update(job); await afterRestart.drain();
+      const published = io.publish.mock.lastCall![0].milestones[0];
+      expect(published.result?.verdict).toBe(result!.verdict);
+      expect(published.history?.at(-1)?.result?.verdict).toBe(result!.verdict);
+      expect(published.score).toBe(result!.score);
+      expect(io.observe).toHaveBeenCalledTimes(3);
+    } finally {db.close();}
+  });
+  it("rotates stale final histories while live appeal deadlines keep updating", async () => {
+    const db = new Journal(":memory:");
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.phase="evaluating"; job.agreement.mode="bounty";
+      delete job.decision;
+      delete job.settlement;
+      const hashes = ["1","2","3","4"].map(n=>("0x"+n.repeat(64)) as Job["id"]);
+      job.judgments = hashes.map((tx,i)=>({tx, milestone:"Entry "+i, bradburyPhase:3}));
+      const round = {index:0,committed:1,revealed:1,result:2,jurors:[{address:job.evidence!.worker,vote:2}]};
+      let deadline=123;
+      const io = {base:"https://court.example",now:Date.now,id:vi.fn(),reasons:vi.fn(),send:vi.fn(),
+        observe:vi.fn(async (tx:string):Promise<LiveRuling> => {
+          if (tx===hashes[3]) return {status:"Undetermined",decision:"1",deadline:++deadline};
+          if (tx===hashes[0]) throw new Error("temporary read error");
+          return {status:"Finalized",rounds:[round]};
+        }),publish:vi.fn(async (_record:LiveCase)=>{})};
+      const service = new CaseNotices(db,io);
+      const milestones = job.judgments.slice(0,3).map(j=>({...j,status:"Finalized",rounds:[round],juryStale:true}));
+      db.db.prepare("INSERT INTO live_cases VALUES(?,?)").run(job.id,JSON.stringify({phase:job.phase,milestones}));
+      for (let i=0;i<5;i++) {
+        io.observe.mockClear();
+        await service.update(job);
+        expect(io.observe).toHaveBeenCalledTimes(2);
+        expect(io.observe).toHaveBeenCalledWith(hashes[3]);
+        expect(io.publish.mock.lastCall![0].milestones[3].deadline).toBe(124+i);
+      }
+      const last=io.publish.mock.lastCall![0].milestones;
+      expect(last[0].refreshPending).toBe(true);
+      for (const m of last.slice(1,3)) {
+        expect(m.juryStale).toBeUndefined();
+        expect(m.refreshPending).toBeUndefined();
+      }
+      await service.drain();
+    } finally {db.close();}
+  });
   it("only publishes fixed delivery phases and keeps the original decision and journal intact", async () => {
     const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
     job.phase = "ready";

@@ -10,6 +10,29 @@ function element(tag) {
 }
 afterEach(()=>{ vi.unstubAllGlobals(); vi.resetModules(); });
 
+it("filters fully exhausted jury attempts separately from work still in progress",async()=>{
+  const h=n=>"0x"+n.repeat(64);
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:h("1"),brief:"Summary",phase:"review",rewardUnits:"1000000",updatedAt:"2026-12-12T00:00:00Z",
+    rulings:[{milestone:"Entry 1",entryTx:h("2"),tx:h("3"),rubric:"Write a summary",priceUnits:"1000000"}]};
+  const live={network:row.network,id:row.id,phase:"review",bounty:{},
+    milestones:[{milestone:"Entry 1",tx:h("3"),originalJury:h("4"),status:"Finalized",rounds:[{result:2}]}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:"?verdict=no_verdict"});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async url=>({ok:true,json:async()=>url==="/completed.json" ?
+    {version:1,evaluations:[],inProgress:[row]} : live}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("1 record"));
+  const card=JSON.stringify(roots.get("#records"));
+  expect(card).toContain("No payment verdict");
+  expect(card).toContain("missing score");
+  expect(card).toContain("Check escrow status");
+  expect(card).not.toContain("Case in progress");
+  expect(card).not.toContain("Final jury decision");
+});
+
 it("keeps a closed bounty with a proven ranking visible without announcing a payout",async()=>{
   const h=n=>"0x"+n.repeat(64);
   const prize={rubric:"Write a summary",priceUnits:"1000000"};

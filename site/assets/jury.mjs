@@ -83,14 +83,21 @@ const delivery = {
   verdict_retrying: "Internet Court is retrying delivery of the verdict to Taskmarket."
 };
 
+function exhaustedJury(milestones) {
+  return milestones?.every(m => m.entryIssue || m.status === "Finalized") &&
+    milestones.some(m => m.tx && m.originalJury && m.originalJury !== m.tx && m.status === "Finalized" &&
+      !m.result && m.score == null && !m.juryStale && !m.refreshPending && m.rounds?.length);
+}
+
 export function deliveryNote(record) {
   if (!record || record.settlement || record.marketAppeal || record.nativeDispute) return;
   if (record.evaluatorVerdict && Object.hasOwn(delivery, record.phase))
     return delivery[record.phase] + " Payment is unconfirmed.";
-  if (record.phase === "review" && record.bounty && !record.evaluatorVerdict && !record.bounty.verdict && !record.bounty.winner &&
-      record.milestones?.some(m => m.originalJury && m.status === "Finalized" && !m.result &&
-        !m.juryStale && !m.refreshPending && m.rounds?.at(-1)?.result === 2))
-    return "A replacement jury closed without a score. Internet Court cannot count a missing score as zero. No winner has been confirmed.";
+  if (record.phase === "review" && !record.evaluatorVerdict && !record.bounty?.verdict && !record.bounty?.winner &&
+      !record.bounty?.winningEntry && exhaustedJury(record.milestones))
+    return record.bounty
+      ? "A replacement jury closed without a score. Internet Court cannot count a missing score as zero. No winner has been confirmed."
+      : "Both juries closed without a verified verdict on the work. Internet Court could not issue a payment decision. Check Taskmarket for the current escrow status.";
 }
 
 export function juryStage(phase, milestones, submissionClosedAt) {
@@ -101,6 +108,7 @@ export function juryStage(phase, milestones, submissionClosedAt) {
   if (milestones.some(m => m.status?.startsWith("Appeal "))) return "appeal";
   if (milestones.some(m => m.status === "Accepted" && m.decision)) return "provisional";
   if (phase === "expired" || phase === "cancelled") return phase;
+  if (phase === "review" && exhaustedJury(milestones)) return "no_verdict";
   if (phase === "review" || phase === "disputed") return "paused";
   if (phase === "tracked" && !milestones.some(m => m.tx)) return "enrolled";
   if (milestones.length && milestones.every(m => m.status === "Finalized" || m.entryIssue)) return "finalizing";
