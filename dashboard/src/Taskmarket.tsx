@@ -23,6 +23,7 @@ const labels: Record<string, string> = {
   ready: "Ready to relay",
   tracked: "Awaiting work",
   review: "Settlement paused",
+  window_closed: "Evaluator deadline passed",
   expired: "Expired before evaluation",
   cancelled: "Cancelled before evaluation",
 };
@@ -49,6 +50,14 @@ function LinkHash({ value, base }: { value?: string; base?: string }) {
 }
 function Detail({ j, mode }: { j: Entry; mode: Mode }) {
   const tempo = networks[mode].tx;
+  const bounty = j.agreement.mode === "bounty";
+  const paid = j.settledOutsideCourt ? j.settlement : undefined;
+  // Bounty evidence starts with the first submission, regardless of whom Taskmarket paid.
+  const matches = j.bountyEntries?.filter(e => paid ? e.worker === paid.recipient : e.submitTx === j.decision?.winningEntry);
+  const evidence = !bounty ? j.evidence : matches?.length === 1 ? matches[0] : undefined;
+  const items = bounty && j.judgments.length
+    ? j.judgments.map(r => ({ ...j.agreement.milestones[0], id:r.milestone }))
+    : j.agreement.milestones;
   return (
     <article className="tm-detail">
       <header>
@@ -74,35 +83,39 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
           </b>
         </div>
         <div>
-          <small>{j.requesterResolution ? "Worker rejection fee" : "Worker award"}</small>
-          <b>{j.requesterResolution ? ousd(j.requesterResolution.workerFeeUnits, mode) : j.decision ? ousd(j.decision.awardUnits, mode) : "Pending"}</b>
+          <small>{paid ? "Taskmarket payment" : j.requesterResolution ? "Worker rejection fee" : "Worker award"}</small>
+          <b>{paid ? ousd(paid.units, mode) : j.requesterResolution ? ousd(j.requesterResolution.workerFeeUnits, mode) : j.decision ? ousd(j.decision.awardUnits, mode) : "Pending"}</b>
         </div>
       </div>
-      <h3>Milestone rulings</h3>
-      {j.agreement.milestones.map((m, i) => {
+      {paid && <p>Taskmarket paid the worker after the evaluator was removed. Internet Court issued no payment verdict.</p>}
+      <h3>{bounty ? "Bounty entries" : "Milestone rulings"}</h3>
+      {bounty && <p>{j.agreement.milestones[0].rubric}</p>}
+      {items.map((m, i) => {
         const r = j.judgments[i];
         return (
           <section className="tm-milestone" key={m.id}>
             <header>
               <strong>{m.id}</strong>
-              <span>{ousd(m.awardUnits, mode)}</span>
+              {!bounty && <span>{ousd(m.awardUnits, mode)}</span>}
             </header>
-            <p>{m.rubric}</p>
+            {!bounty && <p>{m.rubric}</p>}
+            {r?.entryIssue && <p>{r.entryIssue}</p>}
+            {r?.finalJuryIssue && <p>No verified score</p>}
             {r?.result && (
               <p>
                 <b>{r.result.verdict.replace("_", " ")}</b> ·{" "}
                 {r.result.success && r.result.verdict !== "error" ? r.result.score + "/100" : "No verified score"} · {r.result.reasoning}
               </p>
             )}
-            <small>
+            {!r?.entryIssue && <small>
               {mode === "simulation" ? "Simulated ruling" : "Bradbury ruling"} <LinkHash value={r?.tx}
                 base={mode !== "simulation" && r?.bradburyPhase === 3 ? "https://scan.bradbury.genlayer.com/tx/" : undefined} />
               {mode !== "simulation" && r?.tx && r.evmTx && <> · Phase {r.bradburyPhase ?? 2} deployment <LinkHash value={r.evmTx} base="https://scan.testnet-chain.genlayer.com/tx/" /></>}
-            </small>
+            </small>}
           </section>
         );
       })}
-      {j.message && (
+      {j.message && !paid && (
         <p role="status" className="tm-alert">
           {j.message}
         </p>
@@ -113,19 +126,19 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
         <dd>
           <code>{j.id}</code>
         </dd>
-        {j.evidence && (
+        {evidence && (
           <>
             <dt>Worker</dt>
             <dd>
-              <code>{j.evidence.worker}</code>
+              <code>{evidence.worker}</code>
             </dd>
             <dt>Submission</dt>
             <dd>
-              <LinkHash value={j.evidence.submitTx} base={tempo} />
+              <LinkHash value={evidence.submitTx} base={tempo} />
             </dd>
             <dt>Manifest hash</dt>
             <dd>
-              <code>{j.evidence.deliverable}</code>
+              <code>{evidence.deliverable}</code>
             </dd>
           </>
         )}
@@ -141,7 +154,7 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
         )}
         <dt>Verdict transaction</dt>
         <dd>
-          <LinkHash value={j.evaluateTx} base={tempo} />
+          {paid ? "No evaluator verdict" : <LinkHash value={j.evaluateTx} base={tempo} />}
         </dd>
         <dt>Settlement receipt</dt>
         <dd>
@@ -162,10 +175,10 @@ function Detail({ j, mode }: { j: Entry; mode: Mode }) {
           </>
         )}
       </dl>
-      {j.evidence && (
+      {evidence && (
         <details>
           <summary>Submitted evidence</summary>
-          {j.evidence.files.map((f, i) => (
+          {evidence.files.map((f, i) => (
             <section key={i}>
               <h4>{f.name}</h4>
               <pre>{f.text}</pre>

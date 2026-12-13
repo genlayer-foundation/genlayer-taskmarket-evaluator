@@ -80,7 +80,7 @@ export async function taskDetail(id: string) {
   if (t.id !== id) throw new Review("Task ID differs from the tracked ID");
   return t;
 }
-export async function indexedClaimPayment(id: string) {
+export async function indexedWorkerPayment(id: string) {
   const task = await json(id);
   if (task.id !== id || task.chainId !== chainId || task.status !== "completed" || task.awards?.length !== 1) return;
   return hash.parse(task.awards[0].settlementTxHash);

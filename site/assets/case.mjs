@@ -105,14 +105,15 @@ async function refresh() {
   try {
     const response = await fetch("/cases/" + network + "/" + task + ".json", {cache:"no-store", signal:AbortSignal.timeout(4500)});
     if (!response.ok) throw Error();
-    const data = displayCase(await response.json(), response.headers.get("date"));
+    const record = await response.json();
+    const data = displayCase(record, response.headers.get("date"));
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
     const juryComplete = data.milestones.every(m =>
       !m.tx || m.status === "Canceled" || (m.status === "Finalized" && (m.bradburyPhase !== 3 || (m.rounds?.length && !m.refreshPending && !m.juryStale))));
-    if (juryComplete && ["settled","expired","cancelled","window_closed"].includes(data.phase)) return;
-    // Taskmarket can still pay a claim or close a bounty after both juries finish.
-    if (juryComplete && data.phase === "review") {
+    if (juryComplete && ["settled","expired","cancelled","window_closed"].includes(record.phase)) return;
+    // A held bounty can still receive a Taskmarket receipt after the displayed cutoff.
+    if (juryComplete && record.phase === "review") {
       setTimeout(recheckHold, 30_000);
       return;
     }

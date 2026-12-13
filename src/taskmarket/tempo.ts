@@ -310,22 +310,47 @@ export async function requesterRejection(job: Job, timeoutTx: Hash, rejectionTx:
   return verifyRequesterRejection(job, timeout, rejection);
 }
 
-// Use the index as a receipt locator. Only a finalized, fully accounted payout can close the local case.
-export async function externalClaimPayment(job: Job, lookup: (id: string) => Promise<Hash | undefined>) {
+export function canCheckExternalPayment(job: Job) {
   if (job.phase !== "review" || !job.evidence || job.decision || job.evaluateTx || job.scenario ||
-      job.agreement.mode === "bounty" || job.agreement.evaluatorFeeBps !== 0) return;
+      job.finalizeTx || job.settlement || job.requesterResolution || job.marketAppeal || job.nativeDispute ||
+      job.agreement.evaluatorFeeBps !== 0) return false;
+  const deadline = job.bountyDeadline;
+  return job.agreement.mode !== "bounty" || (!!job.bountyEntries?.length && deadline !== undefined &&
+    Number.isSafeInteger(deadline) && deadline > 0 && Date.now() > deadline);
+}
+
+const paymentReads = {state,receipt,finalizedHeight,
+  block:async (blockNumber:bigint) => {
+    const {hash,timestamp} = await client.getBlock({blockNumber});
+    return {hash,timestamp};
+  }};
+
+// Use the index only as a receipt locator. The finalized task and the original
+// submissions identify the recipient, independently of any jury score.
+export async function externalWorkerPayment(job: Job, lookup: (id: string) => Promise<Hash | undefined>, io=paymentReads) {
+  const evidence = job.evidence;
+  if (!evidence || !canCheckExternalPayment(job)) return;
   const tx = await lookup(job.id);
   if (!tx) return;
-  const [s, r, tip] = await Promise.all([state(job.id,"finalized"),receipt(tx),finalizedHeight()]);
-  if (s.task.id !== job.id || s.task.status !== 4 || s.task.mode !== claimMode || s.verdict.issued ||
-      s.config.evaluator !== zeroAddress || address.parse(s.task.worker) !== job.evidence.worker ||
-      address.parse(s.task.requester) !== job.evidence.requester || r.transactionHash !== tx ||
-      r.blockNumber > tip || r.blockNumber < BigInt(job.evidence.submitBlock)) return;
-  const block = await client.getBlock({blockNumber:r.blockNumber});
-  if (block.hash !== r.blockHash) return;
+  const [s, r, tip] = await Promise.all([io.state(job.id,"finalized"),io.receipt(tx),io.finalizedHeight()]);
+  const bounty = job.agreement.mode === "bounty";
+  if (s.task.id !== job.id || s.task.status !== 4 || s.task.mode !== (bounty ? bountyMode : claimMode) ||
+      s.verdict.issued || s.config.evaluator !== zeroAddress ||
+      address.parse(s.task.requester) !== evidence.requester || r.transactionHash !== tx ||
+      r.blockNumber > tip) return;
+  const worker = address.parse(s.task.worker);
+  // The first entry supplies common task evidence. It need not be the paid entry.
+  const entry = bounty ? job.bountyEntries?.find(e => e.worker === worker &&
+    e.taskId === job.id && e.requester === evidence.requester && e.evaluator === evidence.evaluator &&
+    job.judgments.some(j => j.entryTx === e.submitTx)) : evidence;
+  if (!entry || entry.worker !== worker || r.blockNumber < BigInt(entry.submitBlock)) return;
+  const block = await io.block(r.blockNumber);
+  const paidAt = Number(block.timestamp)*1000;
+  // The post-payment Taskmarket clock may have reset. Preserve the enrolled cutoff.
+  if (block.hash !== r.blockHash || (bounty && paidAt <= job.bountyDeadline!)) return;
   const settlement = await verifyMinedSettlement(job,r,{verdict:"approve",feeToEvaluator:false,
-    awards:[{worker:job.evidence.worker,amount:BigInt(job.agreement.rewardUnits),rank:1}]});
-  return {settlement, completedAt:new Date(Number(block.timestamp)*1000).toISOString()};
+    awards:[{worker,amount:BigInt(job.agreement.rewardUnits),rank:1}]});
+  return {settlement, completedAt:new Date(paidAt).toISOString()};
 }
 
 export async function recoverVerdict(job: Job) {

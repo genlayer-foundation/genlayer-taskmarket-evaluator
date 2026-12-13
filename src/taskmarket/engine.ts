@@ -19,7 +19,7 @@ export type Ports = {
   envelopeFinalized?: (judgment: Judgment) => Promise<boolean>;
   relay: typeof tempo.relay;
   settlement: typeof tempo.settlement;
-  externalClaimPayment?: typeof tempo.externalClaimPayment;
+  externalWorkerPayment?: typeof tempo.externalWorkerPayment;
   recoverVerdict: typeof tempo.recoverVerdict;
   verifySent: typeof tempo.verifySent;
   observeDispute?: typeof tempo.observeDispute;
@@ -107,6 +107,22 @@ async function recoverProjectBinding(job:Job, p:Ports, observedAt:number) {
 }
 const pendingEnvelope = (j: Judgment) => !!j.inputUpload || (!!j.signed && !j.tx);
 
+function paymentCheckDue(job:Job) {
+  return tempo.canCheckExternalPayment(job) && !job.judgments.some(pendingEnvelope) &&
+    (nextPaymentCheck.get(job.id) ?? 0) <= Date.now();
+}
+
+async function reconcilePayment(job:Job, p:Ports, persist:()=>void) {
+  if (!p.externalWorkerPayment || !paymentCheckDue(job)) return false;
+  nextPaymentCheck.set(job.id, Date.now()+300_000);
+  const payment = await p.externalWorkerPayment(job,evidence.indexedWorkerPayment).catch(()=>undefined);
+  if (!payment) return false;
+  Object.assign(job,payment,{settledOutsideCourt:true,phase:"settled"});
+  nextPaymentCheck.delete(job.id);
+  persist();
+  return true;
+}
+
 export async function advanceJobs(jobs: Job[], p: Ports, save: (job: Job) => void) {
   // The worker lock serializes ticks. Rebuild the reservation from the journal after each restart.
   const pending = new Set(jobs.filter(job => job.judgments.some(pendingEnvelope)));
@@ -130,6 +146,11 @@ export async function advanceJobs(jobs: Job[], p: Ports, save: (job: Job) => voi
     if (job.judgments.some(pendingEnvelope)) pending.add(job);
     else pending.delete(job);
   }
+  // Check at most one historical bounty after live work. Prioritize the oldest
+  // due lookup so one unconfirmed receipt cannot starve the others.
+  const due = jobs.filter(j => j.agreement.mode === "bounty" && paymentCheckDue(j))
+    .sort((a,b) => (nextPaymentCheck.get(a.id) ?? 0) - (nextPaymentCheck.get(b.id) ?? 0));
+  if (due.length) await reconcilePayment(due[0],p,()=>save(due[0]));
 }
 
 export async function advance(job: Job, p: Ports, persist: () => void, allowFreshRuling = true) {
@@ -148,19 +169,7 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
     return;
   }
   if (["expired", "cancelled", "window_closed"].includes(job.phase)) return;
-  if (job.phase === "review" && job.evidence && !job.decision && !job.evaluateTx && !job.scenario &&
-      job.agreement.mode !== "bounty" && p.externalClaimPayment && (nextPaymentCheck.get(job.id) ?? 0) <= Date.now()) {
-    nextPaymentCheck.set(job.id, Date.now()+300_000);
-    try {
-      const payment = await p.externalClaimPayment(job,evidence.indexedClaimPayment);
-      if (payment) {
-        Object.assign(job,payment,{settledOutsideCourt:true,phase:"settled"});
-        nextPaymentCheck.delete(job.id);
-        persist();
-        return;
-      }
-    } catch { /* Retry a delayed index or an unverified receipt without changing the jury record. */ }
-  }
+  if (job.agreement.mode !== "bounty" && await reconcilePayment(job,p,persist)) return;
   const beforeEvaluation = !job.evidence && !job.judgments.length && !job.decision && !job.evaluateTx && !job.finalizeTx;
   const recheckIntegrity = job.message === evidence.artifactMismatch && !job.bountyIntegrityRechecked &&
     !job.marketAppeal && !job.nativeDispute && !job.requesterResolution && !job.settlement && !job.scenario;

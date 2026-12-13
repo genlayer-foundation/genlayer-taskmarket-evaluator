@@ -224,6 +224,30 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertEqual((row["verdict"], row["settledBy"], row["settlementTx"]), ("no_verdict", "taskmarket", receipt["tx"]))
         self.assertNotIn("result",row["rulings"][0])
 
+    def test_external_bounty_receipt_preserves_unscored_entry_and_no_court_winner(self):
+        job = self.job
+        job.pop("decision")
+        job["agreement"]["mode"] = "bounty"
+        job["bountyDeadline"] = 1797175372000
+        job["completedAt"] = job["updated"]
+        job["settledOutsideCourt"] = True
+        first = dict(job["judgments"][0], milestone="Entry 1", entryTx="0x"+"1"*64)
+        other = {"milestone":"Entry 2", "entryTx":"0x"+"2"*64, "tx":"0x"+"3"*64,
+                 "finalJuryIssue":"Finalized consensus did not accept the ruling"}
+        job["judgments"] = [first, other]
+        receipt = job["settlement"]
+        receipt["recipient"] = "0x"+"9"*40
+        receipt["transfers"] = [{"role":"worker","recipient":receipt["recipient"],"units":receipt["units"]}]
+        self.save("outside", job)
+        feed = host.receipt_feed(self.db)
+        row, = feed["evaluations"]
+        self.assertEqual((row["verdict"], row["settledBy"]), ("no_verdict", "taskmarket"))
+        self.assertEqual(row["settlement"]["transfers"], receipt["transfers"])
+        self.assertNotIn("winner", row)
+        self.assertNotIn("winningEntry", row)
+        self.assertNotIn("score", row["rulings"][1])
+        self.assertNotIn("result", row["rulings"][1])
+
     def test_public_milestone_reports_agreed_web_access(self):
         self.job["agreement"]["milestones"][0]["webDomains"] = ["docs.genlayer.com"]
         self.save("live", self.job)

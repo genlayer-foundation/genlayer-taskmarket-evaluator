@@ -46,14 +46,22 @@ it("shows a later Taskmarket payment on the open claim without attributing it to
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-it("rechecks a held bounty across the evaluator cutoff without inferring a payout",async()=>{
+it("rechecks a held bounty across its cutoff and shows a later external payment without a jury verdict",async()=>{
   const record={phase:"review",bounty:{deadline:Date.now()+10_000},milestones:[{...final,originalJury:hash("5")}]};
   const {status,list,read}=await openCase(record);
   expect(status.textContent).toBe("No payment verdict");
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(30_000);
   expect(status.textContent).toBe("Evaluator deadline passed");
   expect(JSON.stringify(list)).not.toContain("Verified transfers");
   expect(read).toHaveBeenCalledTimes(2);
+  record.phase="settled";
+  record.settlement={tx:hash("3"),transfers:[{role:"worker",recipient:"0x"+"4".repeat(40),units:"1000000"}]};
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(status.textContent).toBe("Worker paid on Taskmarket · No payment verdict");
+  expect(JSON.stringify(list)).toContain("Worker payment · 1 OUSD");
+  expect(JSON.stringify(list)).not.toContain("Jury selection");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
 it("keeps the jury selection visible when Taskmarket closes the verdict window before accepting the award",async()=>{

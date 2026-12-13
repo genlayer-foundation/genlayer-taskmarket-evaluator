@@ -1,12 +1,12 @@
 import {readFileSync} from "node:fs";
 import {describe,it,expect,vi} from "vitest";
 import {encodeAbiParameters,encodeEventTopics,encodeFunctionData,parseAbi,TransactionReceiptNotFoundError,zeroAddress,type Hash,type Address,type TransactionReceipt} from "viem";
-import {chainId,diamond,ousd,digest,type Job} from "./model.js";
+import {bountyMode,claimMode,chainId,diamond,ousd,digest,type Job} from "./model.js";
 import {proofEvents,verifySettlement} from "./settlementProof.js";
 import {verifyPublicProject,verifyProjectFunding, type ChainProject} from "./projects.js";
 import {appealRecord,resolvedBy,observeDispute,settlementCall} from "./nativeDisputes.js";
-import {advance,type Ports} from "./engine.js";
-import {settlement} from "./tempo.js";
+import {advance,advanceJobs,type Ports} from "./engine.js";
+import {externalWorkerPayment,settlement,type MarketState} from "./tempo.js";
 
 const buyer="0x8d1d58d5869b360156ce574239528226c80657bd",worker="0xfa3353b21e13e41f4e221ad6010ff782c7bcc390";
 const evaluator="0x1380a30dc76b58580101e240b80c25134944b20f", pool="0xb66af014c739246cf3c58da0afcab1339cb10b30";
@@ -29,6 +29,78 @@ function transfer(to:Address,amount:bigint) {
   return {address:ousd,topics:encodeEventTopics({abi:events,eventName:"Transfer",args:{from:diamond,to}}),
     data:encodeAbiParameters([{type:"uint256"}],[amount])} as unknown as TransactionReceipt["logs"][number];
 }
+describe("Taskmarket payments after evaluator removal",()=>{
+  function example() {
+    const j=job();
+    delete j.decision; delete j.evaluateTx;
+    j.phase="review"; j.agreement.mode="bounty"; j.bountyDeadline=100_000;
+    const first={...j.evidence!,worker:pool,submitBlock:"10",submitTx:digest("first")} as const;
+    const paid={...j.evidence!,submitBlock:"12",submitTx:digest("second")};
+    j.evidence=first; j.bountyEntries=[first,paid];
+    j.judgments=[{milestone:"First",entryTx:first.submitTx,tx:digest("a")},
+      {milestone:"Second",entryTx:paid.submitTx,tx:digest("b"),finalJuryIssue:"No consensus"}];
+    const done={address:diamond,topics:encodeEventTopics({abi:proofEvents,eventName:"TaskCompleted",args:{taskId:id,requester:buyer,worker}}),
+      data:encodeAbiParameters([{type:"uint256"},{type:"uint256"}],[1000000n,0n])};
+    const r={status:"success",transactionHash:digest("payout"),blockHash:digest("block"),blockNumber:20n,
+      logs:[done,transfer(worker,1000000n)]} as unknown as TransactionReceipt;
+    const s={task:{id,mode:bountyMode,status:4,worker,requester:buyer},config:{evaluator:zeroAddress},verdict:{issued:false}} as unknown as MarketState;
+    const block={timestamp:101n,hash:r.blockHash};
+    const io={state:vi.fn(async()=>s),receipt:vi.fn(async()=>r),finalizedHeight:vi.fn(async()=>20n),block:vi.fn(async()=>block)};
+    const lookup=vi.fn(async()=>r.transactionHash);
+    return {j,r,s,io,block,lookup};
+  }
+  it("reports the recipient from a different entry without selecting a winner or signing anything",async()=>{
+    const {j,io,lookup,r}=example();
+    const original=structuredClone(j.judgments);
+    const check=vi.fn((job:Job)=>externalWorkerPayment(job,lookup,io));
+    const relay=vi.fn(),judge=vi.fn(),save=vi.fn();
+    const ports={externalWorkerPayment:check,relay,judge} as unknown as Ports;
+    await advanceJobs([j],ports,save);
+    expect(j).toMatchObject({phase:"settled",settledOutsideCourt:true,completedAt:"1970-01-01T00:01:41.000Z",
+      settlement:{tx:r.transactionHash,transfers:[{role:"worker",recipient:worker,units:"1000000"}]}});
+    expect(j.decision).toBeUndefined();expect(j.judgments).toEqual(original);expect(j.evidence?.worker).toBe(pool);
+    await advanceJobs([j],ports,save);
+    expect(io.state).toHaveBeenCalledWith(id,"finalized");
+    expect(save).toHaveBeenCalledTimes(1);expect(check).toHaveBeenCalledTimes(1);
+    expect(relay).not.toHaveBeenCalled();expect(judge).not.toHaveBeenCalled();
+  });
+  it("requires a closed window, removed evaluator, no court verdict and a canonical full payment to a pinned worker",async()=>{
+    for (const change of [
+      ({j})=>{j.bountyDeadline=Date.now()+60000;}, ({j})=>{j.bountyEntries=undefined;},
+      ({j})=>{j.evaluateTx=digest("pending");}, ({j})=>{j.decision=job().decision;},
+      ({s})=>{s.config.evaluator=evaluator;}, ({s})=>{s.verdict.issued=true;},
+      ({s})=>{s.task.worker=buyer;}, ({s})=>{s.task.mode=claimMode;},
+      ({r})=>{r.blockNumber=21n;}, ({r})=>{r.blockNumber=11n;},
+      ({block})=>{block.timestamp=100n;}, ({block})=>{block.hash=digest("other");},
+    ] as Array<(e:ReturnType<typeof example>)=>void>) {
+      const e=example();change(e);
+      expect(await externalWorkerPayment(e.j,e.lookup,e.io)).toBeUndefined();
+    }
+    const {j,lookup,io,r}=example();
+    r.logs.pop();
+    await expect(externalWorkerPayment(j,lookup,io)).rejects.toThrow(/OUSD receipt/);
+  });
+  it("preserves external claim payments without treating the first entry as a claim worker",async()=>{
+    const {j,lookup,io,s}=example();
+    delete j.agreement.mode;delete j.bountyDeadline;s.task.mode=claimMode;
+    const paid=j.bountyEntries![1];delete j.bountyEntries;
+    expect(await externalWorkerPayment(j,lookup,io)).toBeUndefined();
+    j.evidence=paid;
+    expect((await externalWorkerPayment(j,lookup,io))?.settlement.recipient).toBe(worker);
+  });
+  it("checks one overdue bounty per tick, leaving failed lookups unchanged and moving to the next case",async()=>{
+    const jobs=["one","two"].map(key=>({...example().j,id:digest(key)}));
+    const before=structuredClone(jobs),save=vi.fn();
+    const check=vi.fn().mockRejectedValueOnce(new Error("index delayed")).mockResolvedValue(undefined);
+    const ports={externalWorkerPayment:check} as unknown as Ports;
+    await advanceJobs(jobs,ports,save);
+    expect(check).toHaveBeenCalledTimes(1);
+    await advanceJobs(jobs,ports,save);
+    await advanceJobs(jobs,ports,save);
+    expect(check.mock.calls.map(([j])=>j.id)).toEqual(jobs.map(j=>j.id));
+    expect(jobs).toEqual(before);expect(save).not.toHaveBeenCalled();
+  });
+});
 describe("revision 31 settlement evidence",()=>{
   it.each(["dropped","reverted"])("recovers another finalizer's verified payout after our attempt %s", async failure=>{
     const r=fixture("split-payout"), j=job(), attempted=digest("our attempt");
