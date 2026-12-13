@@ -9,7 +9,7 @@ const statusLine = document.querySelector("#status"), list = document.querySelec
 const page = document.querySelector("#task");
 function el(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
 function link(label, url) { const a = el("a", label); a.href = url; a.className = "text-link"; return a; }
-let last = "", stopped = false, connected = false;
+let last = "", connected = false;
 let current = [];
 function render(data) {
   const outcome = caseOutcome(data);
@@ -92,6 +92,10 @@ function countdown() {
     commands.hidden = !connected || (expires !== 0 && expires <= Date.now());
   }
 }
+function recheckHold() {
+  if (document.hidden) document.addEventListener("visibilitychange", recheckHold, {once:true});
+  else refresh();
+}
 async function refresh() {
   try {
     const response = await fetch("/cases/" + network + "/" + task + ".json", {cache:"no-store", signal:AbortSignal.timeout(4500)});
@@ -99,14 +103,20 @@ async function refresh() {
     const data = displayCase(await response.json(), response.headers.get("date"));
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
-    stopped = ["settled","review","expired","cancelled","window_closed"].includes(data.phase) && data.milestones.every(m =>
+    const juryComplete = data.milestones.every(m =>
       !m.tx || m.status === "Canceled" || (m.status === "Finalized" && (m.bradburyPhase !== 3 || (m.rounds?.length && !m.refreshPending && !m.juryStale))));
+    if (juryComplete && ["settled","expired","cancelled","window_closed"].includes(data.phase)) return;
+    // Taskmarket can still pay a claim or close a bounty after both juries finish.
+    if (juryComplete && data.phase === "review") {
+      setTimeout(recheckHold, 30_000);
+      return;
+    }
   } catch {
     connected = false;
     statusLine.textContent = last ? "Live updates interrupted. Check the linked Bradbury transaction for the current decision." : "Case data unavailable. Retrying…";
     countdown();
   }
-  if (!stopped) setTimeout(refresh, 1000);
+  setTimeout(refresh, 1000);
 }
 if (["tempo-mainnet","tempo-testnet"].includes(network) && validId(task)) {
   page.href = (network === "tempo-mainnet" ? "https://taskmarket.dev" : "https://testnet-market.daydreams.systems") + "/tasks/" + task;
