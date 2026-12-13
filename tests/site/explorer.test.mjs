@@ -109,6 +109,8 @@ it("keeps a closed bounty with a proven ranking visible without announcing a pay
   expect(card).toContain("Closed without a payment verdict");
   expect(card).toContain("Jury selection");
   expect(card).toContain("Check escrow status");
+  expect(card).toContain("Selected entry · verify submission");
+  expect(card).not.toMatch(/Winning entry|The winner earned/);
   expect(card).not.toContain("paid to the worker");
 });
 

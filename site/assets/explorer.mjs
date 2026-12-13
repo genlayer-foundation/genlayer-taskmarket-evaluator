@@ -136,10 +136,10 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
   if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));
-  if (stage === "window_closed" || (stage === "no_verdict" && !row.settlementTx))
+  if (stage === "window_closed" || (["no_verdict","evidence_limited"].includes(stage) && !row.settlementTx))
     card.append(link("Check escrow status on Taskmarket", network.task + row.id));
-  if (row.winner) card.append(element("p", (stage === "window_closed" ? "Jury selection · " : "Winning worker · ") + row.winner));
-  if (row.rankingProof === "perfect-tiebreak") card.append(element("p", "The winner earned 100/100 and submitted before every entry whose jury closed without a score."));
+  if (row.winner) card.append(element("p", "Jury selection · " + row.winner));
+  if (row.rankingProof === "perfect-tiebreak") card.append(element("p", "The selected entry earned 100/100 and arrived before every entry whose jury closed without a score."));
   if (row.bountyDeadline) card.append(element("p", "Taskmarket evaluator deadline · " + new Date(row.bountyDeadline).toUTCString()));
   if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));
   const reasoning = element("div", undefined, "reasons");
@@ -168,7 +168,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     if (ms.length > 1)
       for (const receipt of rulingLinks(m)) item.append(link(receipt.label, receipt.url));
     if (transaction.test(r.entryTx)) {
-      item.append(link(r.entryTx === row.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry", network.tx + r.entryTx));
+      item.append(link(r.entryTx === row.winningEntry ? "Selected entry · verify submission" : "Verify submitted entry", network.tx + r.entryTx));
       // Older public feeds include a numeric placeholder even when the jury failed.
       if (r.result === "error") item.append(element("p","No verified score"));
       else if (["approve","reject"].includes(r.result) && Number.isInteger(r.score) && r.score >= 0 && r.score <= 100)

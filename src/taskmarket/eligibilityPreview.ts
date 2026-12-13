@@ -11,6 +11,8 @@ function evidenceNotes(text:string, automatic:boolean) {
     notes.push("The jury cannot inspect images, video, audio or binary attachments. If visual quality decides payment, choose a reviewer who can see the work.");
   if (/\b(?:execute|run the tests?|playtest|sign in|log in|private repo(?:sitory)?|benchmark|reproduce|install)\b/i.test(text))
     notes.push("The judges cannot sign in or run programs. Require public test results that identify the exact version, author and date.");
+  if (automatic && /\b(?:dashboards?|leaderboards?|genlayer (?:points|portal)|portal\.genlayer\.foundation|(?:points|rewards?) portal)\b/i.test(text))
+    notes.push("A public dashboard may show the jury only a title. Ask for dated documentation or a direct public data link that shows the required facts with JavaScript disabled.");
   if (automatic && (/\b(?:[7-9]|[1-9]\d+|seven|eight|nine|ten) (?:distinct |primary |official |public )*(?:sources|pages|links|urls|references)\b/i.test(text) ||
       new Set(text.match(/https:\/\/[^\s]+/gi)).size > 6))
     notes.push("The jury can read at most six pages per entry or milestone. If every record needs checking, provide a consolidated public dataset or narrow the request.");

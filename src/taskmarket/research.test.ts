@@ -76,9 +76,17 @@ describe("evidence limits before funding",()=>{
     ["Document a merged change.", "dated, direct evidence"],
     ["Show a merged PR with credit.", "match the GitHub author"],
     ["Verify an agent payout.", "dated transfer receipt"],
+    ["Research current GenLayer Points opportunities for a new Portal user. Cite official URLs.", "JavaScript"],
+    ["Verify the latest rewards on a public dashboard.", "JavaScript"],
   ])("warns about %s without inventing a disqualification", (description,warning)=>{
     const preview=previewPosting(settings,description,"1");
     expect(preview.eligible && preview.evidenceNotes.some(note=>note.includes(warning))).toBe(true);
+  });
+  it("keeps the dashboard warning off files-only and unrelated writing tasks",()=>{
+    for (const brief of ["Compare the dashboard figures. Do not browse.","Write a story about a portal."]) {
+      const preview=previewPosting(settings,brief,"1");
+      expect(preview.eligible && preview.evidenceNotes.some(note=>note.includes("JavaScript"))).toBe(false);
+    }
   });
   it.each(["campaign","pitch","auction","benchmark"])("does not grant settlement authority for %s",mode=>{
     expect(previewPosting({...settings,mode},"Research the public data.","1")).toEqual({eligible:false,code:"mode"});

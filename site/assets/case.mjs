@@ -14,10 +14,12 @@ let current = [];
 function render(data) {
   const outcome = caseOutcome(data);
   const stage = juryStage(data.phase, data.milestones, data.submissionClosedAt);
+  const closed = stage === "window_closed";
   const decisionLabel = data.milestones.length && data.milestones.every(m => m.entryIssue) ? "Bounty eligibility decision" : "Final jury decision";
   const outsidePayment = data.phase === "settled" && !data.evaluatorVerdict &&
     data.settlement?.transfers?.some(leg => leg.role === "worker") && !data.nativeDispute && !data.marketAppeal;
   statusLine.textContent = outsidePayment ? "Worker paid on Taskmarket · " + (outcome ? juryLabels[outcome] : juryLabels.no_verdict) :
+    closed ? juryLabels.window_closed :
     outcome ? decisionLabel + " · " + juryLabels[outcome] : juryLabels[stage];
   const content = JSON.stringify(data);
   current = data.milestones;
@@ -29,8 +31,11 @@ function render(data) {
   if (note) list.append(el("p", note));
   if (stage === "awaiting_buyer") list.append(el("p", missedSubmissionText(data.submissionClosedAt)));
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
-  if (data.bounty?.winner) list.append(el("p","Winning worker · " + data.bounty.winner));
-  if (data.phase === "window_closed") list.append(el("p","Taskmarket’s deadline passed without an Internet Court payment verdict. Check Taskmarket for the current escrow status."));
+  if (closed && outcome) list.append(el("p","Jury decision · " + juryLabels[outcome]));
+  if (data.bounty?.winner) list.append(el("p","Jury selection · " + data.bounty.winner));
+  if (closed) list.append(el("p","Taskmarket did not record an Internet Court verdict before the deadline. Check Taskmarket for the current escrow status."));
+  else if (outcome === "evidence_limited" && data.phase === "review" && !data.settlement && !data.marketAppeal && !data.nativeDispute)
+    list.append(el("p","Internet Court issued no payment verdict. Check the task on Taskmarket for the current escrow status and available actions."));
   for (const m of data.milestones) {
     const card = el("article", ""); card.className = "live-milestone";
     card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",m.entryIssue || evidenceLabel(m.webDomains)));
@@ -43,7 +48,7 @@ function render(data) {
     }
     if (m.refreshPending) card.append(el("p","Last observed ruling. Reconnecting to Bradbury. Open the ruling to check the current appeal status."));
     if (validId(m.entryTx)) {
-      card.append(link(m.entryTx === data.bounty?.winningEntry ? "Winning entry · verify submission" : "Verify submitted entry",
+      card.append(link(m.entryTx === data.bounty?.winningEntry ? "Selected entry · verify submission" : "Verify submitted entry",
         (network === "tempo-mainnet" ? "https://explore.tempo.xyz/tx/" : "https://explore.testnet.tempo.xyz/tx/") + m.entryTx));
     }
     if (m.status === "Finalized" && ["approve","reject"].includes(m.result?.verdict) && Number.isInteger(m.score))

@@ -49,7 +49,7 @@ form.addEventListener("submit", async event => {
         : m.webDomains?.length
         ? "The jury can open up to three cited pages from " + m.webDomains.join(", ") + "."
         : preview.automaticResearch
-        ? "The jury can choose public sources and follow links in two rounds, up to six reads. Include direct HTTPS links to the facts that decide payment."
+        ? "The jury can choose public sources and follow links in two rounds, up to six reads. Link directly to HTTPS pages that show the required facts with JavaScript disabled."
         : "The jury will use the submitted files and Taskmarket records. Links in the files count as text."));
       list.append(item);
     }

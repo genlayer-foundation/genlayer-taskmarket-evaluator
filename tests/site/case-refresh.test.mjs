@@ -56,6 +56,35 @@ it("rechecks a held bounty across the evaluator cutoff without inferring a payou
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the jury selection visible when Taskmarket closes the verdict window before accepting the award",async()=>{
+  const winner="0x"+"7".repeat(40), entryTx=hash("6");
+  const record={phase:"award_tap_required",evaluatorVerdict:"approve",
+    bounty:{deadline:Date.now()+10_000,verdict:"approve",winner,winningEntry:entryTx},
+    milestones:[{...final,entryTx,score:100,result:{verdict:"approve",reasoning:"Meets the brief"}}]};
+  const {status,list,read}=await openCase(record);
+  expect(status.textContent).toContain("Approved");
+  expect(JSON.stringify(list)).toContain("TAP Verified");
+  record.phase="window_closed";
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(status.textContent).toBe("Evaluator deadline passed");
+  const details=JSON.stringify(list);
+  expect(details).toContain("Jury decision · Approved");
+  expect(details).toContain("Jury selection · "+winner);
+  expect(details).toContain("Selected entry · verify submission");
+  expect(details).not.toMatch(/Winning worker|Winning entry|will retry|Verified transfers/);
+  const calls=read.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(read).toHaveBeenCalledTimes(calls);
+});
+
+it("distinguishes a finalized evidence limitation from a rejection or an unpaid award",async()=>{
+  const {status,list}=await openCase({phase:"review",milestones:[{...final,
+    result:{verdict:"error",reasoning:"Evidence unavailable. Only the title was readable."}}]});
+  expect(status.textContent).toContain("Insufficient evidence");
+  expect(JSON.stringify(list)).toContain("Internet Court issued no payment verdict");
+  expect(JSON.stringify(list)).not.toMatch(/Verified transfers|will retry/);
+});
+
 it("keeps polling immediately for incomplete jury history or a live decision",async()=>{
   const record={phase:"review",milestones:[{...final,juryStale:true}]};
   const {read}=await openCase(record);
