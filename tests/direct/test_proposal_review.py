@@ -59,3 +59,27 @@ def test_verifiable_missing_link_and_retryable_source_outage(direct_vm, direct_d
                              json.dumps({**METADATA, "web": {"domains": ["records.genlayer.com"], "urls": urls}}))
     assert contract.get_result()["verdict"] == expected
     assert direct_vm.run_validator() == (expected == "reject")
+
+
+@pytest.mark.parametrize("status,expected", [("met", "approve"), ("unproven", "reject"), (None, "error")])
+def test_web_bounty_retry_requires_a_complete_assessment(direct_vm, direct_deploy, status, expected):
+    direct_vm.mock_web(URL, {"body": PASSAGE})
+    # A reply containing only the fields in the old retry reminder has no mandatory findings.
+    incomplete = {"score": 92, "confidence": 80, "reasoning": "A transfer was recorded.", "citations": ["S1.1"]}
+    direct_vm.mock_llm(r"apply the failure band\.\s*$|reasoning and passage IDs\.$", model_reply(incomplete))
+    retry = dict(incomplete, missing_context=False)
+    if status:
+        retry["requirements"] = [{"condition": "Dated transfer", "status": status}]
+    direct_vm.mock_llm(r"Retry format:.*score.*confidence.*reasoning.*missing_context.*citations.*requirements.*condition.*status",
+                       model_reply(retry))
+    meta = {**METADATA, "ranked_bounty": True, "web": {"domains": ["records.genlayer.com"], "urls": [URL]}}
+    contract = direct_deploy("contracts/acp_evaluator.py", "Prove the dated transfer.", URL,
+                             "A documented successful payment earns 80–100 points.", json.dumps(meta))
+    result = contract.get_result()
+    assert result["verdict"] == expected, result
+    if status:
+        assert result["score"] == (92 if status == "met" else 69)
+        assert PASSAGE in result["reasoning"]
+    else:
+        assert "invalid assessment twice" in result["reasoning"]
+        assert not direct_vm.run_validator()

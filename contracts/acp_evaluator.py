@@ -369,7 +369,17 @@ or credit. If the external evidence for a required condition is absent, apply th
                 except Exception:
                     retried = True
                     try:
-                        raw, result = assess(prompt + "\nReturn a JSON object with integer score and confidence, reasoning and passage IDs.")
+                        reminder = "\nReturn a JSON object with integer score and confidence, reasoning and passage IDs."
+                        if proposal_review and metadata.get("ranked_bounty") is True:
+                            # Keep the same evidence and validation on the single retry. The
+                            # short reminder alone omits the required per-condition findings.
+                            reminder = (
+                                "\nRetry format: return one JSON object with integer score and confidence (0 to 100),"
+                                " nonempty reasoning, boolean missing_context, citations (an array of 1 to 6 distinct"
+                                " passage IDs), and requirements (one object per mandatory condition, with a nonempty"
+                                " condition label and status of met, unproven, or contradicted)."
+                            )
+                        raw, result = assess(prompt + reminder)
                     except Exception:
                         return source_failure("The jury returned an invalid assessment twice.", hashes)
                 if raw.get("missing_context") is True:
