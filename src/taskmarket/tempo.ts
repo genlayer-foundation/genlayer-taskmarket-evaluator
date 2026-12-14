@@ -93,22 +93,22 @@ export async function readNetworkInfo(fetcher: typeof fetch = fetch) {
       .result.data.chains.find((c) => c.chainId === chainId);
   });
 }
-// Rev032 adds a separate campaign settlement path. Claims and bounties still use
-// EvaluatorFacet at these two deployments. Unknown revisions require review.
-const evaluatorFacet32: Record<number, string> = {
+// Revisions 32 and 33 use identical evaluator bytecode and the same two
+// chain-specific deployments for evaluate and finalizeVerdict.
+const evaluatorFacet: Record<number, string> = {
   4217: "0xa9b325c4baa21ea9e3f07ba8f8cb794a99485e59",
   42431: "0x23d91993e55c66e566b47852adbda8088c1aaeea",
 };
 
 function verifyRevision(revision: bigint) {
-  if (revision !== 31n && revision !== 32n)
+  if (revision !== 31n && revision !== 32n && revision !== 33n)
     throw new Error("Unsupported Taskmarket contract revision " + revision);
 }
 
 export function verifyEvaluatorFacets(network: number, revision: bigint, facets: readonly Address[]) {
   verifyRevision(revision);
-  if (!evaluatorFacet32[network] || facets.length !== 2 || facets.includes(zeroAddress) ||
-      (revision === 32n && facets.some(f => f.toLowerCase() !== evaluatorFacet32[network])))
+  if (!evaluatorFacet[network] || facets.length !== 2 || facets.includes(zeroAddress) ||
+      (revision !== 31n && facets.some(f => f.toLowerCase() !== evaluatorFacet[network])))
     throw new Error("Unexpected Taskmarket evaluator contracts on chain " + network);
 }
 
