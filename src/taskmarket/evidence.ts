@@ -19,6 +19,7 @@ import {
 } from "./model.js";
 import { verifiedPosting } from "./tempo.js";
 import { matchesTaskDescription } from "./description.js";
+import { webSources } from "./webSources.js";
 
 export class SourceNotFound extends Error {}
 export const artifactMismatch = "Downloaded artifact differs from the submitted bytes";
@@ -101,6 +102,9 @@ const subSchema = z.object({
   artifacts: z.array(z.union([
     indexedFile.passthrough(),
     artifactId.extend({ kind: z.literal("web_link") }).passthrough(),
+    artifactId.extend({
+      kind: z.literal("pull_request"), taskId: hash, submissionId: z.string().uuid(), workerAddress: address,
+    }).passthrough(),
   ])),
 });
 const sha256Hash = z.string().regex(/^(0x)?[a-f0-9]{64}$/i);
@@ -119,6 +123,15 @@ const manifestSchema = z.object({
 const v2Item = z.discriminatedUnion("kind", [
   fileSchema.extend({ kind: z.literal("file"), role: z.string(), mediaKind: z.string() }),
   z.object({
+    kind: z.literal("pull_request"), role: z.literal("attachment"), displayOrder: z.number().int(),
+    details: z.object({
+      host: z.literal("github.com"),
+      repo: z.string().regex(/^[a-z0-9-]+\/(?!\.{1,2}$)[a-z0-9_.-]+$/i),
+      number: z.number().int().positive().safe(), url: z.string(),
+      headCommit: z.string().regex(/^[a-f0-9]{40}$/i), baseBranch: z.string().min(1),
+    }).strict().refine(d => d.url.toLowerCase() === `https://github.com/${d.repo.toLowerCase()}/pull/${d.number}`),
+  }),
+  z.object({
     kind: z.literal("web_link"), role: z.string(), displayOrder: z.number().int(),
     details: z.object({ url: z.string().url(), host: z.string(), captures: z.array(sha256Hash) }).strict(),
   }),
@@ -130,7 +143,8 @@ const v2Manifest = z.object({
 
 // The v2 manifest commits to link metadata and separate capture files.
 // Check every index row before applying the existing per-entry file limits.
-function v2Files(raw: unknown, index: z.infer<typeof subSchema>["artifacts"]) {
+function v2Artifacts(raw: unknown, sub: z.infer<typeof subSchema>) {
+  const index = sub.artifacts;
   const { artifacts } = v2Manifest.parse(raw);
   const mismatch = "Public artifact index differs from the submitted manifest";
   if (index.length !== artifacts.length || new Set(index.map(a => a.id)).size !== index.length ||
@@ -139,6 +153,8 @@ function v2Files(raw: unknown, index: z.infer<typeof subSchema>["artifacts"]) {
   for (const item of artifacts) {
     const row = index.find(a => a.displayOrder === item.displayOrder);
     if (!row || !isDeepStrictEqual(v2Item.parse(row), item)) throw new Review(mismatch);
+    if (row.kind === "pull_request" && (row.captureOf != null || row.taskId !== sub.taskId ||
+        row.submissionId !== sub.id || row.workerAddress !== sub.workerAddress)) throw new Review(mismatch);
     if (item.kind === "web_link") {
       const captures = index.filter(a => a.kind === "file" && a.captureOf === row.id).map(a => a.sha256Hash);
       if (!isDeepStrictEqual(captures.sort(), [...item.details.captures].sort())) throw new Review(mismatch);
@@ -146,7 +162,7 @@ function v2Files(raw: unknown, index: z.infer<typeof subSchema>["artifacts"]) {
       throw new Review(mismatch);
     }
   }
-  return artifacts.filter(a => a.kind === "file");
+  return artifacts;
 }
 export function previewLocation(raw: string) {
   const u = new URL(raw);
@@ -238,7 +254,10 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   const v2 = job.agreement.mode === "bounty" && parsed?.version === "taskmarket-artifacts-v2";
   if (!v2 && sub.artifacts.some(a => a.kind === "web_link"))
     throw new Error("Unsupported web link in submission index");
-  const entries = v2 ? v2Files(parsed, sub.artifacts) : manifestSchema.parse(parsed).artifacts;
+  if (!v2 && sub.artifacts.some(a => a.kind === "pull_request"))
+    throw new Error("Unsupported pull request in submission index");
+  const items = v2 ? v2Artifacts(parsed, sub) : undefined;
+  const entries = items?.filter(a => a.kind === "file") ?? manifestSchema.parse(parsed).artifacts;
   const evidence: Omit<Evidence,"files"> = {
     chainId,
     diamond,
@@ -254,7 +273,8 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     manifest,
   };
   const artifacts = entries.map(e => {
-    const a = sub.artifacts.find(x => x.kind !== "web_link" && x.displayOrder === e.displayOrder && x.keccak256Hash === e.keccak256Hash);
+    const a = sub.artifacts.find(x => (x.kind === "file" || x.kind === undefined) &&
+      x.displayOrder === e.displayOrder && x.keccak256Hash === e.keccak256Hash);
     if (!a) throw new Review("Artifact missing from the submitted manifest");
     return a;
   });
@@ -276,7 +296,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
   if (entryIssue) return {...evidence, files:[], entryIssue};
   // Keep unsupported link evidence retryable. Never send partial evidence to a jury.
-  if (v2 && entries.length !== sub.artifacts.length)
+  if (items?.some(a => a.kind === "web_link"))
     throw new Error("Submission contains an unsupported standalone web link");
   const files: Evidence["files"] = [];
   for (const [i,e] of entries.entries()) {
@@ -313,6 +333,15 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     files.push({ name: e.fileName, keccak256: e.keccak256Hash, text });
   }
   if (entryIssue) return {...evidence, files:[], entryIssue};
+  // A native PR can corroborate an existing citation. Never add a source from
+  // index metadata or silently omit a PR the original jury would not see.
+  const pulls = items?.filter(a => a.kind === "pull_request");
+  if (pulls?.length) {
+    const domains = job.agreement.milestones[0].webDomains ?? [];
+    const {urls} = webSources(domains, files.map(f => f.text));
+    if (pulls.some(p => !urls.some(url => url.toLowerCase() === p.details.url.toLowerCase())))
+      throw new Error("Pull request requires a matching permitted citation in the verified files");
+  }
   const publicFiles = entries.map(e => ({name:e.fileName, bytes:e.sizeBytes, mime:e.mimeType}));
   return {...evidence, files, publicFiles};
 }

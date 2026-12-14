@@ -120,7 +120,60 @@ function capturedLink(change: "none" | "small" | "linkOnly" | "fileOnly" | "link
   const verify = vi.fn().mockResolvedValue(34n);
   return {source,submitTx,verify,job,collect:()=>collectBounty(job,requester,evaluator,1n,verify,async()=>false)};
 }
+function pullRequestEntry(change = "none") {
+  const url = "https://github.com/owner/project/pull/177";
+  const link = change === "other" ? url + "8" : change === "spoof" ? url.replace("github.com", "github.com.example.org")
+    : url.replace("owner", "Owner");
+  const text = "Proof and credits [here](" + link + ").";
+  const bytes = stringToBytes(text);
+  const job = {id,agreement:{...agreement,mode:"bounty", milestones:[{...agreement.milestones[0],
+    webDomains:[change === "domain" ? "example.org" : "github.com"]}]}} as Job;
+  const {source,submitTx} = publicData("none",taskDescription(job.agreement),"bounty",undefined,{name:"proof.md",bytes});
+  const original = fetch;
+  const file = {kind:"file",role:"attachment",displayOrder:0,fileName:"proof.md",mimeType:"text/markdown",
+    mediaKind:"text",sizeBytes:bytes.length,sha256Hash:sha256(bytes).slice(2),keccak256Hash:keccak256(bytes)};
+  const details = {host:"github.com",repo:"owner/project",number:change === "number" ? 178 : 177,
+    url,headCommit:"a".repeat(40),baseBranch:"research"};
+  const pr = {kind:"pull_request",role:"attachment",displayOrder:1,details};
+  const manifest = JSON.stringify(change === "v1" ? {version:"taskmarket-artifacts-v1",artifacts:[file]}
+    : {version:"taskmarket-artifacts-v2",artifacts:change === "alone" ? [pr] : [file,pr]});
+  source.deliverable = digest(manifest);
+  const owner = {taskId:id,submissionId:subId,workerAddress:worker};
+  const index = [{...pr,...owner,id:"cdf52bd9-ebd4-43dc-96d2-59e638ba70bc",
+    workerAddress:change === "worker" ? evaluator : worker,
+    details:change === "index" ? {...details,headCommit:"b".repeat(40)} : details},
+    ...(change === "alone" ? [] : [{...file,...owner,id:artifact}])];
+  vi.stubGlobal("fetch",vi.fn(async (url:URL) => {
+    if (url.pathname.endsWith("/submissions")) return Response.json([{id:subId,taskId:id,workerAddress:worker,
+      rejectedAt:null,submitTxHash:submitTx,deliverableHash:source.deliverable,artifacts:index}]);
+    if (url.pathname.endsWith("/manifest")) return new Response(manifest);
+    if (url.pathname === "/guide" && change === "bytes") return new Response(text.replace("177","178"));
+    return original(url);
+  }));
+  const verify = vi.fn().mockResolvedValue(34n);
+  return {source,submitTx,verify,manifest,text,collect:()=>collectBounty(job,requester,evaluator,1n,verify,async()=>false)};
+}
 describe("public evidence", () => {
+  it("binds a native v2 PR to the same GitHub link in the verified file without changing jury evidence", async () => {
+    const f = pullRequestEntry();
+    const [entry] = await f.collect();
+    expect(f.verify).toHaveBeenCalledWith(f.submitTx,worker,f.source.deliverable);
+    expect(entry.manifest).toBe(f.manifest);
+    expect(entry.files).toEqual([{name:"proof.md",text:f.text,keccak256:digest(f.text)}]);
+    expect(entry.entryIssue).toBeUndefined();
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)).hostname)).not.toContain("github.com");
+  });
+  it.each(["other","spoof","domain","alone"])(
+    "keeps the bounty retryable when a PR has no matching permitted citation (%s)", async change => {
+      const pending = pullRequestEntry(change).collect();
+      await expect(pending).rejects.toThrow("matching permitted citation");
+      await expect(pending).rejects.not.toBeInstanceOf(Review);
+    });
+  it.each([["worker","index differs"],["index","index differs"],["v1","Unsupported pull request"],
+    ["bytes","Downloaded artifact differs"],["number","Invalid input"]])(
+    "rejects inconsistent PR evidence before it reaches a jury (%s)", async (change,reason) => {
+      await expect(pullRequestEntry(change).collect()).rejects.toThrow(reason);
+    });
   it.each([["none","size"],["small","media"]] as const)("checks committed v2 captures with %s change against the %s limit", async (change,issue) => {
     const f = capturedLink(change);
     const [entry] = await f.collect();
