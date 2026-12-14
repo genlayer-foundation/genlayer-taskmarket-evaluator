@@ -8,6 +8,13 @@ export type JuryRound = {
 export type AppealQuote = { bond: string; funding: string };
 export type DecisionSnapshot = { decision: string; deadline: number; status: string; result?: { verdict: string; reasoning: string } };
 
+// Concurrent case observations can share one latest-block request. Never cache
+// a resolved head or let a failed request poison the next refresh.
+export function sharedJuryHead<T>(read: () => Promise<T>) {
+  let pending: Promise<T> | undefined;
+  return () => pending ??= read().finally(() => { pending = undefined; });
+}
+
 type StoredRound = {
   round: bigint; votesCommitted: bigint; votesRevealed: bigint; result: number;
   roundValidators: Address[]; validatorVotes: number[];
@@ -88,7 +95,22 @@ export async function juryRounds(client: PublicClient, tx: Hash, blockNumber: bi
 
 export async function appealQuote(client: PublicClient, tx: Hash, decision: bigint, deadline: bigint, blockNumber: bigint): Promise<AppealQuote | undefined> {
   const { address, abi } = testnetBradbury.consensusDataContract!;
-  const [id, bond, funding, expires] = await client.readContract({address, abi, functionName:"estimateLatestAppealCharge", args:[tx], blockNumber}) as readonly bigint[];
+  const read = () => client.readContract({address, abi, functionName:"estimateLatestAppealCharge", args:[tx], blockNumber});
+  // A transient read error disables wallet appeals. Allow one brief retry at
+  // the same block without holding up publication of every other jury.
+  const started = Date.now();
+  const [id, bond, funding, expires] = await read().catch(async error => {
+    const message = error instanceof Error ? error.message : "";
+    const remaining = 1000 - (Date.now() - started);
+    if (remaining <= 0 || /rate limit|too many requests|\b429\b|revert/i.test(message) ||
+        !/\b50[234]\b|fetch failed|ECONNRESET|header not found/i.test(message)) throw error;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(error), remaining);
+    });
+    try { return await Promise.race([read(), timeout]); }
+    finally { clearTimeout(timer); }
+  }) as readonly bigint[];
   if (id !== decision || expires !== deadline) return;
   return {bond: String(bond), funding: String(funding)};
 }

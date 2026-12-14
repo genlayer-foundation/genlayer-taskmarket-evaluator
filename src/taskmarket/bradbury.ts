@@ -22,7 +22,7 @@ import { juryCall, journalEnvelope, minedEnvelope, refreshDeployment, reservedDe
 import { stageJuryInputs, stagedDescriptor } from "./juryInputs.js";
 import {readArchiveDigest} from "./faucetArchive.js";
 import { webSources } from "./webSources.js";
-import { appealQuote, juryRounds, type AppealQuote, type JuryRound } from "./juryRounds.js";
+import { appealQuote, juryRounds, sharedJuryHead, type AppealQuote, type JuryRound } from "./juryRounds.js";
 import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryRotations, targetJuryRotations, juryDepositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
 const contracts = new URL("../../contracts/", import.meta.url.replace("/dist/src/", "/src/"));
@@ -125,9 +125,11 @@ type JuryLifecycle = {
   decisionActive: boolean;
   latestDecision: { exists: boolean; decisionId: bigint; appealDeadline: bigint; status: number; result: number; resultHash: Hash };
 };
-async function readJuryLifecycle(tx: Hash) {
+const latestBlock = () => juryReader.getBlock();
+const publicJuryHead = sharedJuryHead(latestBlock);
+async function readJuryLifecycle(tx: Hash, getBlock = latestBlock) {
   const { address: data, abi } = testnetBradbury.consensusDataContract!;
-  const block = await juryReader.getBlock();
+  const block = await getBlock();
   const lifecycle = await juryReader.readContract({ address: data, abi, functionName: "getTransactionLifecycle",
     args: [tx, block.timestamp], blockNumber: block.number }) as JuryLifecycle;
   return {block,lifecycle};
@@ -142,7 +144,8 @@ export function finalizedTimeout(lifecycle: JuryLifecycle, timestamp: bigint) {
   if (d.status === 11) return "validators-timeout";
 }
 export async function observeRuling(tx: Hash, lifecycleOnly = false): Promise<LiveRuling> {
-  const {block,lifecycle} = await readJuryLifecycle(tx);
+  // Finality and replacement checks always read their own fresh block.
+  const {block,lifecycle} = await readJuryLifecycle(tx, lifecycleOnly ? latestBlock : publicJuryHead);
   const status = ["Unknown", "Pending", "Proposing", "Committing", "Revealing", "Accepted",
     "Undetermined", "Finalized", "Canceled", "Appeal revealing", "Appeal committing",
     "Validators timeout", "Leader timeout", "Leader revealing"][Number(lifecycle.storedStatus)] ?? "Processing";

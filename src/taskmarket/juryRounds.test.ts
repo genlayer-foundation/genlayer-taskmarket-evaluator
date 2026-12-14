@@ -1,12 +1,55 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Address, Hash, PublicClient } from "viem";
-import { appealQuote, decisionHistory, juryRounds, publicRound } from "./juryRounds.js";
+import { appealQuote, decisionHistory, juryRounds, publicRound, sharedJuryHead } from "./juryRounds.js";
 
 const tx = ("0x"+"1".repeat(64)) as Hash;
 const address = ("0x"+"1".repeat(40)) as Address;
 const first = {round:0n, votesCommitted:1n,votesRevealed:0n,result:0,roundValidators:[address],validatorVotes:[0]};
 
 describe("public Bradbury jury records", () => {
+  it("shares only a pending head read across a bounty and refreshes after failure", async () => {
+    const read = vi.fn<() => Promise<{number:bigint}>>().mockResolvedValueOnce({number:91n}).mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({number:92n});
+    const head = sharedJuryHead(read);
+    const batch = await Promise.all(Array.from({length:25}, () => head()));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(batch.every(b => b.number === 91n)).toBe(true);
+    await expect(head()).rejects.toThrow("offline");
+    await expect(head()).resolves.toEqual({number:92n});
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+  it("recovers a temporary appeal quote failure at the identical block and checks the decision again", async () => {
+    const readContract = vi.fn().mockRejectedValueOnce(Error("HTTP 503 Service Unavailable"))
+      .mockResolvedValueOnce([2n,1610n,2000000000000016638n,80n])
+      .mockRejectedValueOnce(Error("fetch failed")).mockResolvedValueOnce([3n,1n,2n,80n]);
+    const client = {readContract} as unknown as PublicClient;
+    await expect(appealQuote(client,tx,2n,80n,20n)).resolves.toMatchObject({bond:"1610"});
+    await expect(appealQuote(client,tx,2n,80n,21n)).resolves.toBeUndefined();
+    expect(readContract.mock.calls.map(([r])=>r.blockNumber)).toEqual([20n,20n,21n,21n]);
+  });
+  it("never repeats a rate-limited or reverted appeal quote", async () => {
+    for (const reason of ["HTTP 429: rate limit", "execution reverted", "invalid quote"]) {
+      const readContract = vi.fn().mockRejectedValue(Error(reason));
+      await expect(appealQuote({readContract} as unknown as PublicClient,tx,2n,80n,20n)).rejects.toThrow(reason);
+      expect(readContract).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("falls back to a stale warning when the retry stalls or the first attempt was slow", async () => {
+    vi.useFakeTimers();
+    try {
+      const readContract = vi.fn().mockRejectedValueOnce(Error("HTTP 502"))
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockImplementationOnce(() => new Promise((_,reject) => setTimeout(()=>reject(Error("fetch failed")),1200)));
+      const client = {readContract} as unknown as PublicClient;
+      const stalled = expect(appealQuote(client,tx,2n,80n,20n)).rejects.toThrow("HTTP 502");
+      await vi.advanceTimersByTimeAsync(1000);
+      await stalled;
+      const slow = expect(appealQuote(client,tx,2n,80n,21n)).rejects.toThrow("fetch failed");
+      await vi.advanceTimersByTimeAsync(1200);
+      await slow;
+      expect(readContract).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
   it("preserves the round and the unrevealed vote, rejecting a misaligned roster", () => {
     expect(publicRound(first,0)).toEqual({index:0,committed:1,revealed:0,result:0,jurors:[{address,vote:0}]});
     expect(()=>publicRound({...first,validatorVotes:[]},0)).toThrow();
