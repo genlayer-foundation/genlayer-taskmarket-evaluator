@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Address, Hash, PublicClient } from "viem";
-import { appealQuote, decisionHistory, juryRounds, publicRound, sharedJuryHead } from "./juryRounds.js";
+import { BaseError, ContractFunctionRevertedError, type Address, type Hash, type PublicClient } from "viem";
+import { appealQuote, decisionHistory, juryRounds, observeAppeal, publicRound, sharedJuryHead } from "./juryRounds.js";
 
 const tx = ("0x"+"1".repeat(64)) as Hash;
 const address = ("0x"+"1".repeat(40)) as Address;
@@ -26,6 +26,21 @@ describe("public Bradbury jury records", () => {
     await expect(appealQuote(client,tx,2n,80n,20n)).resolves.toMatchObject({bond:"1610"});
     await expect(appealQuote(client,tx,2n,80n,21n)).resolves.toBeUndefined();
     expect(readContract.mock.calls.map(([r])=>r.blockNumber)).toEqual([20n,20n,21n,21n]);
+  });
+  it("separates Bradbury CanNotAppeal from an interrupted or inconsistent quote and rechecks eligibility", async () => {
+    const revert = (data: Hash) => new BaseError("Read failed", {
+      cause: new ContractFunctionRevertedError({abi:[],functionName:"estimateLatestAppealCharge",data}),
+    });
+    const readContract = vi.fn().mockRejectedValueOnce(revert("0xb39cdfbe"))
+      .mockRejectedValueOnce(revert("0xdeadbeef"))
+      .mockRejectedValueOnce(Error("execution reverted 0xb39cdfbe"))
+      .mockResolvedValueOnce([4n,1n,2n,80n])
+      .mockResolvedValueOnce([3n,1n,2n,80n]);
+    const read = () => observeAppeal({readContract} as unknown as PublicClient,tx,3n,80n,20n);
+    await expect(read()).resolves.toEqual({});
+    for (let i=0; i<3; i++) await expect(read()).resolves.toEqual({quoteStale:true});
+    await expect(read()).resolves.toEqual({quote:{bond:"1",funding:"2"}});
+    expect(readContract).toHaveBeenCalledTimes(5);
   });
   it("never repeats a rate-limited or reverted appeal quote", async () => {
     for (const reason of ["HTTP 429: rate limit", "execution reverted", "invalid quote"]) {

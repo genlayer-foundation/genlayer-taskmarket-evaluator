@@ -1,5 +1,5 @@
 import { testnetBradbury } from "genlayer-js/chains";
-import { parseAbi, zeroAddress, type Address, type Hash, type PublicClient } from "viem";
+import { BaseError, ContractFunctionRevertedError, parseAbi, toFunctionSelector, zeroAddress, type Address, type Hash, type PublicClient } from "viem";
 
 export type JuryRound = {
   index: number; committed: number; revealed: number; result: number;
@@ -113,6 +113,22 @@ export async function appealQuote(client: PublicClient, tx: Hash, decision: bigi
   }) as readonly bigint[];
   if (id !== decision || expires !== deadline) return;
   return {bond: String(bond), funding: String(funding)};
+}
+
+const cannotAppeal = toFunctionSelector("CanNotAppeal()");
+
+// For an active decision, no quote and no stale flag means the protocol
+// declined this appeal. Keep the decision visible and recheck on every refresh.
+export async function observeAppeal(client: PublicClient, tx: Hash, decision: bigint, deadline: bigint, blockNumber: bigint):
+  Promise<{quote?: AppealQuote; quoteStale?: true}> {
+  try {
+    const quote = await appealQuote(client, tx, decision, deadline, blockNumber);
+    return quote ? {quote} : {quoteStale:true};
+  } catch (error) {
+    const revert = error instanceof BaseError && error.walk(e => e instanceof ContractFunctionRevertedError);
+    if (revert instanceof ContractFunctionRevertedError && revert.raw === cannotAppeal) return {};
+    return {quoteStale:true};
+  }
 }
 
 export function decisionHistory(previous: DecisionSnapshot[], current: {decision?: string; deadline?: number; status: string; result?: DecisionSnapshot["result"]}) {

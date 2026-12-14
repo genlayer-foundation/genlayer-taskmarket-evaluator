@@ -5,7 +5,7 @@ const identity = {network:"tempo-mainnet", id:hash("1")};
 const final = {milestone:"Delivery", tx:hash("2"), status:"Finalized", bradburyPhase:3,
   rounds:[{index:0, jurors:[], committed:0, revealed:0, result:2}]};
 function element(tag) {
-  return {tag, dataset:{}, children:[], append(...nodes) {this.children.push(...nodes);},
+  return {tag, dataset:{}, children:[], setAttribute(name,value) {this[name]=value;}, append(...nodes) {this.children.push(...nodes);},
     replaceChildren() {this.children=[];}, querySelectorAll() {return [];},
     createTHead:()=>({insertRow:()=>element("tr")}), createTBody:()=>({})};
 }
@@ -27,6 +27,29 @@ async function openCase(record) {
   return {status:roots["#status"],list:roots["#milestones"],read};
 }
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();});
+
+it("keeps the recorded deadline without offering commands when Bradbury declines an appeal",async()=>{
+  const m={milestone:"Delivery",tx:hash("2"),status:"Accepted",bradburyPhase:3,decision:"3",deadline:Math.floor(Date.now()/1000)+600};
+  const {list}=await openCase({phase:"evaluating",milestones:[m]});
+  expect(JSON.stringify(list)).toContain("Bradbury is not accepting an appeal");
+  expect(JSON.stringify(list)).toContain(new Date(m.deadline*1000).toISOString().slice(0,10));
+  expect(JSON.stringify(list)).not.toContain("genlayer appeal ");
+  m.quoteStale=true;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(JSON.stringify(list)).toContain("Waiting for a verified Bradbury appeal quote");
+  expect(JSON.stringify(list)).not.toContain("Bradbury is not accepting an appeal");
+  expect(JSON.stringify(list)).toContain("genlayer appeal ");
+  vi.stubGlobal("window",{});
+  delete m.quoteStale;
+  m.quote={bond:"1610",funding:"2000000000000017179"};
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(JSON.stringify(list)).toContain("Challenge decision 3");
+  expect(JSON.stringify(list)).not.toContain("Waiting for a verified Bradbury appeal quote");
+  delete m.quote;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(JSON.stringify(list)).not.toContain("Challenge decision 3");
+  expect(JSON.stringify(list)).toContain("Bradbury is not accepting an appeal");
+});
 
 it("states file limits while awaiting bounty entries and clears the note when judging starts",async()=>{
   const record={phase:"tracked",bounty:{},milestones:[{milestone:"Prize",status:"Awaiting close of entries"}]};

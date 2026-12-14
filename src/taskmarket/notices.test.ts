@@ -269,6 +269,29 @@ describe("participant appeal notices", () => {
       expect(io.send).not.toHaveBeenCalled();
     } finally { db.close(); rmSync(folder,{recursive:true,force:true}); }
   });
+  it("does not invite an appeal when Bradbury declines the quote despite a future deadline", async () => {
+    const db = new Journal(":memory:");
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.phase = "evaluating";
+      delete job.decision;
+      delete job.settlement;
+      const {tx,evmTx,milestone}=job.judgments[0];
+      job.judgments=[{tx,evmTx,milestone,bradburyPhase:3}];
+      const io={base:"https://court.example", now:()=>10_000, id:vi.fn(), reasons:vi.fn(),
+        observe:async()=>({status:"Undetermined",decision:"3",deadline:80}),
+        send:vi.fn(), publish:vi.fn()};
+      const service=new CaseNotices(db,io);
+      await service.update(job); await service.drain();
+      const messages=io.send.mock.calls.filter(([, , body])=>body.includes("Provisional ruling"));
+      expect(messages).toHaveLength(2);
+      for (const [,title,body] of messages) {
+        expect(title).not.toContain("appeal window open");
+        expect(body).toContain("Bradbury is not accepting an appeal");
+        expect(body).toContain("00:01:20.000Z");
+      }
+    } finally {db.close();}
+  });
   it("publishes the ID and appeal deadline even during a mail outage and deduplicates each round across restarts", async () => {
     const folder = mkdtempSync(join(tmpdir(), "court-notices-"));
     const db = new Journal(join(folder,"journal"));
@@ -305,10 +328,11 @@ describe("participant appeal notices", () => {
       job.judgments[0].evmTx = evmTx;
       await service.update(job); await service.drain();
       expect(snapshots.at(-1)?.milestones[0]).toMatchObject({tx, evmTx, bradburyPhase:3});
-      state = { status:"Accepted", decision:"1", deadline:70 };
+      state = { status:"Accepted", decision:"1", deadline:70, quote:{bond:"1610",funding:"2000000000000017179"} };
       await service.update(job); await service.drain();
       await service.update(job); await service.drain();
       for (const wallet of [job.evidence!.requester,job.evidence!.worker]) {
+        expect(io.send.mock.calls.some(([to,title])=>to===wallet && title.includes("appeal window open"))).toBe(true);
         expect(io.send.mock.calls.some(([to,,body])=>to===wallet && body.includes("Submission meets the terms.") && body.includes("00:01:10.000Z") && body.includes(tx!))).toBe(true);
       }
       io.observe.mockRejectedValueOnce(new Error("Temporary Bradbury read failure"));

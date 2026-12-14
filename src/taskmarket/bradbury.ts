@@ -22,7 +22,7 @@ import { juryCall, journalEnvelope, minedEnvelope, refreshDeployment, reservedDe
 import { stageJuryInputs, stagedDescriptor } from "./juryInputs.js";
 import {readArchiveDigest} from "./faucetArchive.js";
 import { webSources } from "./webSources.js";
-import { appealQuote, juryRounds, sharedJuryHead, type AppealQuote, type JuryRound } from "./juryRounds.js";
+import { observeAppeal, juryRounds, sharedJuryHead, type AppealQuote, type JuryRound } from "./juryRounds.js";
 import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryRotations, targetJuryRotations, juryDepositCeiling, quoteJuryFees, orbitEndpoint } from "../genlayer/bradburyNetwork.js";
 
 const contracts = new URL("../../contracts/", import.meta.url.replace("/dist/src/", "/src/"));
@@ -154,8 +154,7 @@ export async function observeRuling(tx: Hash, lifecycleOnly = false): Promise<Li
   const [jury, charge] = await Promise.all([
     lifecycleOnly ? {} : juryRounds(juryReader, tx, block.number).then(rounds => ({rounds}), () => ({juryStale:true as const})),
     !lifecycleOnly && lifecycle.decisionActive && block.timestamp < latest.appealDeadline
-      ? appealQuote(juryReader, tx, latest.decisionId, latest.appealDeadline, block.number)
-        .then(quote => quote ? {quote} : {}, () => ({quoteStale:true as const})) : {},
+      ? observeAppeal(juryReader, tx, latest.decisionId, latest.appealDeadline, block.number) : {},
   ]);
   const ruling = { status, ...jury, ...charge };
   if (!lifecycle.decisionActive && (status !== "Finalized" || !latest.appealDeadline)) return ruling;

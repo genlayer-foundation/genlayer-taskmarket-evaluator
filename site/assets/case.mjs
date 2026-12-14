@@ -73,12 +73,21 @@ function render(data) {
     appendChallenge(card, m, network, () => connected && current.some(item => item.tx === m.tx &&
       !item.refreshPending && !item.quoteStale && item.decision === m.decision && item.status === m.status && item.deadline === m.deadline &&
       item.quote?.bond === m.quote?.bond && item.quote?.funding === m.quote?.funding));
+    const unavailable = m.bradburyPhase === 3 && m.decision && Number.isSafeInteger(m.deadline) &&
+      !m.refreshPending && !m.quoteStale && !m.quote && m.deadline*1000 > Date.now() &&
+      ["Accepted","Undetermined","Validators timeout","Leader timeout"].includes(m.status);
+    if (unavailable) {
+      const notice = el("p", "Bradbury is not accepting an appeal on this decision right now. This page checks again automatically.");
+      notice.dataset.appealUnavailable = String(m.deadline*1000);
+      card.append(notice);
+    }
     if (m.decision && Number.isSafeInteger(m.deadline) && validId(m.tx)) {
       const epoch = m.deadline * 1000;
-      card.append(el("p","Decision " + m.decision + " · Appeal deadline " + new Date(epoch).toISOString().replace("T"," ").replace(".000Z"," UTC")));
+      card.append(el("p","Decision " + m.decision + (unavailable ? " · Decision deadline " : " · Appeal deadline ") +
+        new Date(epoch).toISOString().replace("T"," ").replace(".000Z"," UTC")));
       const clock = el("strong",""); clock.dataset.deadline = String(epoch); card.append(clock);
     }
-    if (!m.refreshPending && m.bradburyPhase === 3 && validId(m.tx) && !["Finalized","Canceled"].includes(m.status)) {
+    if (!unavailable && !m.refreshPending && m.bradburyPhase === 3 && validId(m.tx) && !["Finalized","Canceled"].includes(m.status)) {
       const commands = el("details",""); commands.dataset.expires = String((m.deadline || 0) * 1000);
       commands.append(el("summary", m.decision ? "Check the quote and appeal with the GenLayer CLI" : "Prepare the commands for this ruling"),
         el("p","Once the jury has issued an eligible decision, check the quote. Use the second command only if you want to fund an appeal from your wallet."),
@@ -99,6 +108,8 @@ function render(data) {
   countdown();
 }
 function countdown() {
+  for (const note of list.querySelectorAll("[data-appeal-unavailable]"))
+    note.hidden = Number(note.dataset.appealUnavailable) <= Date.now();
   for (const section of list.querySelectorAll(".appeal-action")) section.updateChallenge();
   for (const node of list.querySelectorAll("[data-deadline]")) {
     const secs = Math.ceil((Number(node.dataset.deadline) - Date.now()) / 1000);
