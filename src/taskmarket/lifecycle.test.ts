@@ -167,6 +167,49 @@ describe("Taskmarket payments after evaluator removal",()=>{
   });
 });
 describe("revision 31 settlement evidence",()=>{
+  it("finds another finalizer's recent payment on a long-running task in one pass", async ()=>{
+    const r=fixture("split-payout"), j=job(), tip=r.blockNumber+14197n;
+    j.evidence!.submitBlock=String(r.blockNumber-494150n);
+    const getLogs=vi.fn(async ({fromBlock,toBlock}:{fromBlock:bigint;toBlock:bigint})=>
+      fromBlock<=r.blockNumber && r.blockNumber<=toBlock ?
+        [{transactionHash:r.transactionHash,blockNumber:r.blockNumber,blockHash:r.blockHash}] : []);
+    const io={getBlock:async()=>({number:tip}),getLogs,getTransactionReceipt:async()=>r} as unknown as Parameters<typeof settlement>[1];
+    expect(await settlement(j,io)).toEqual(verifySettlement(j,r));
+    expect(getLogs).toHaveBeenCalledTimes(1);
+    expect(getLogs).toHaveBeenCalledWith(expect.objectContaining({fromBlock:tip-19999n,toBlock:tip,
+      address:diamond,args:{taskId:id},strict:true}));
+    expect(j.cursor).toBeUndefined();
+  });
+  it.each(["empty","unavailable"])("keeps the original bounded scan when the recent range is %s", async status=>{
+    const r=fixture("split-payout"), j=job(), tip=r.blockNumber+100000n;
+    j.evidence!.submitBlock=String(r.blockNumber-20000n);
+    const getLogs=vi.fn().mockImplementationOnce(async ()=>{
+      if (status==="unavailable") throw new Error("RPC timeout");
+      return [];
+    }).mockResolvedValueOnce([]).mockResolvedValue([{
+      transactionHash:r.transactionHash,blockNumber:r.blockNumber,blockHash:r.blockHash,
+    }]);
+    const io={getBlock:async()=>({number:tip}),getLogs,getTransactionReceipt:async()=>r} as unknown as Parameters<typeof settlement>[1];
+    expect(await settlement(j,io)).toBeUndefined();
+    expect(j.cursor).toBe(String(r.blockNumber));
+    expect(await settlement(JSON.parse(JSON.stringify(j)),io)).toEqual(verifySettlement(j,r));
+    expect(getLogs.mock.calls.map(([q])=>[q.fromBlock,q.toBlock])).toEqual([
+      [tip-19999n,tip],[r.blockNumber-20000n,r.blockNumber-1n],[r.blockNumber,r.blockNumber+19999n]]);
+  });
+  it("verifies all transfers before publishing a recent payment", async ()=>{
+    const r=fixture("split-payout"), j=job();
+    j.evidence!.submitBlock=String(r.blockNumber-494150n);
+    const io={getBlock:async()=>({number:r.blockNumber}),
+      getLogs:async()=>[{transactionHash:r.transactionHash,blockNumber:r.blockNumber,blockHash:r.blockHash}],
+      getTransactionReceipt:async()=>({...r,logs:r.logs.filter(l=>l.address.toLowerCase()!==ousd)})
+    } as unknown as Parameters<typeof settlement>[1];
+    await expect(settlement(j,io)).rejects.toThrow("OUSD receipt");
+    expect(j.cursor).toBeUndefined();
+    const later={...io,getBlock:async()=>({number:r.blockNumber+20000n}),
+      getTransactionReceipt:async()=>r} as unknown as Parameters<typeof settlement>[1];
+    await expect(settlement(j,later)).rejects.toThrow("differs from the finalized settlement event");
+    expect(j.cursor).toBeUndefined();
+  });
   it.each(["dropped","reverted"])("recovers another finalizer's verified payout after our attempt %s", async failure=>{
     const r=fixture("split-payout"), j=job(), attempted=digest("our attempt");
     j.finalizeTx=attempted;

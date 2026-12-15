@@ -495,7 +495,7 @@ export async function settlement(job: Job, io = client): Promise<Settlement | un
       : parseAbiItem(
           "event TaskCompleted(bytes32 indexed taskId,address indexed requester,address indexed worker,uint256 workerPayment,uint256 platformFee)",
         );
-  const logs = await io.getLogs({
+  const search = (fromBlock:bigint, toBlock:bigint) => io.getLogs({
     address: diamond,
     event,
     args: { taskId: job.id },
@@ -503,11 +503,18 @@ export async function settlement(job: Job, io = client): Promise<Settlement | un
     toBlock,
     strict: true,
   });
-  if (logs.length) {
-    const log = logs[0];
+  // A bounty can start hundreds of thousands of blocks before another actor
+  // finalizes it. Probe the latest finalized range once, without skipping any
+  // history or moving the cursor if the receipt fails verification.
+  const recent = job.cursor === undefined && tip - fromBlock >= 40_000n
+    ? await search(tip - 19_999n,tip).catch(() => [])
+    : [];
+  const log = recent[0] ?? (await search(fromBlock,toBlock))[0];
+  if (log) {
+    const [start,end] = recent.length ? [tip - 19_999n,tip] : [fromBlock,toBlock];
     const r = await io.getTransactionReceipt({hash:log.transactionHash});
     if (r.transactionHash !== log.transactionHash || r.blockHash !== log.blockHash ||
-        r.blockNumber !== log.blockNumber || r.blockNumber < fromBlock || r.blockNumber > toBlock)
+        r.blockNumber !== log.blockNumber || r.blockNumber < start || r.blockNumber > end)
       throw new Review("Tempo receipt differs from the finalized settlement event");
     return verifyMinedSettlement(job, r);
   }
