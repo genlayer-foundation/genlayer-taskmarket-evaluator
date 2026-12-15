@@ -36,9 +36,16 @@ const juryPrograms = {
   "proposal-review/v3": scorecardCode,
   "proposal-review/v4": readFileSync(fileURLToPath(new URL("taskmarket_file_claim.py", contracts))),
   "document-ranking/v1": documentRankingCode,
-  "public-research/v1": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
+  "public-research/v1": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v1.py", contracts))),
+  "public-research/v2": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
   "faucet-ranking/v1": readFileSync(fileURLToPath(new URL("taskmarket_faucet_ranking.py", contracts))),
 } satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
+export function juryProgram(policy: Job["juryPolicy"]) {
+  return policy ? juryPrograms[policy] : code;
+}
+function isResearch(policy: Job["juryPolicy"]) {
+  return policy === "public-research/v1" || policy === "public-research/v2";
+}
 const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",
   "event NewTransaction(bytes32 indexed txId,address indexed recipient,address indexed activator)",
@@ -50,7 +57,7 @@ export function inputs(job: Job, j: Judgment) {
     rubric_version: job.agreement.rubricVersion,
     milestone: j.milestone,
     taskId: job.id,
-    ...(job.juryPolicy === "public-research/v1" && e.taskReference && {taskReference:e.taskReference}),
+    ...(isResearch(job.juryPolicy) && e.taskReference && {taskReference:e.taskReference}),
     tempoChainId: e.chainId,
     diamond: e.diamond,
     worker: e.worker,
@@ -68,7 +75,7 @@ export function inputs(job: Job, j: Judgment) {
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
     ...(job.juryPolicy === "faucet-ranking/v1" && {faucet_report:job.faucetReportUrl, faucet_archive:job.faucetArchive}),
     ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
-    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || job.juryPolicy === "public-research/v1") && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
+    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || isResearch(job.juryPolicy)) && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
     ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
       && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
@@ -352,7 +359,7 @@ export async function bradbury(privateKey: Hash) {
       if (!deadlineMs || Date.now() >= deadlineMs) throw new Error("Bradbury deployment requires an open evaluation window");
       // Stop the SDK after signing. The durable journal is the source for every broadcast.
       const original = j.replaces ? await originalDeployment(j.replaces,args,account.address) : undefined;
-      const program = original?.code ?? (job.juryPolicy ? juryPrograms[job.juryPolicy] : code);
+      const program = original?.code ?? juryProgram(job.juryPolicy);
       await verifyJuryProgram(program);
       const journaled = new Error("Deployment journaled");
       const signer: typeof account = {
@@ -369,7 +376,7 @@ export async function bradbury(privateKey: Hash) {
       let payload = original?.args ?? deploymentInputs(args);
       // The larger scorecard plus even a small inline brief can exceed Orbit's
       // deployment gas limit. Staging binds the same four arguments by hash.
-      const stage = job.juryPolicy === "public-research/v1" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
+      const stage = isResearch(job.juryPolicy) || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
         payload.reduce((sum,arg) => sum + Buffer.byteLength(arg), 0) > 4000;
       if (!original && stage) {
         const staged = await stageJuryInputs(args,j,save,deadlineMs,account,broadcaster);

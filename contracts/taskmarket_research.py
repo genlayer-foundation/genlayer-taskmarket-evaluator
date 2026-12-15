@@ -332,10 +332,17 @@ weakness, 70 minimally acceptable. A mandatory failure scores 0. Passing require
 def source_floor(brief):
     # Guard explicit minimum counts separately from the semantic review. A
     # requirement for five facts is not a requirement for five different URLs.
-    match = re.search(r"(?i)\b(\d{1,3}|one|two|three|four|five|six)\s+(?:(?:distinct|different|working|verifiable|public|official|primary|credible|https|reliable)[, ]+){0,5}(?:sources|urls|links|references)\b", brief)
+    # Match the entire range so "2-3 working links" cannot be read as a
+    # minimum of three. The jury still checks the full brief, including caps.
+    number = r"(?:\d{1,3}|one|two|three|four|five|six)"
+    match = re.search(
+        rf"(?i)\b(?:between\s+({number})\s+and\s+{number}|"
+        rf"({number})(?:(?:\s*[-–—]\s*|\s+(?:to|through)\s+){number})?)\s+"
+        r"(?:(?:distinct|different|working|verifiable|public|official|primary|credible|https|reliable)[, ]+){0,5}"
+        r"(?:sources|urls|links|references)\b", brief)
     if not match or re.search(r"(?i)(?:at most|up to|no more than|maximum of|fewer than|under|limit of|optional)\s*$", brief[:match.start()]):
         return 0
-    count = match[1].lower()
+    count = (match[1] or match[2]).lower()
     return int(count) if count.isdigit() else ["", "one","two","three","four","five","six"].index(count)
 
 
@@ -571,7 +578,7 @@ class TaskmarketResearch(gl.contract.Contract):
             submission = decode_submission(submission)
         self.task_spec, self.submission, self.rubric, self.metadata_json = task_spec, submission, rubric, metadata_json
         meta = json.loads(metadata_json)
-        if (meta.get("comparison_policy") != "public-research/v1" or meta.get("decision_policy") != "pass-fail" or
+        if (meta.get("comparison_policy") != "public-research/v2" or meta.get("decision_policy") != "pass-fail" or
                 meta.get("rubric_version") != "taskmarket-posted-brief-v1" or "web" in meta or "faucet_report" in meta):
             raise gl.vm.UserError("Expected automatic public evidence terms")
         files = json.loads(submission)

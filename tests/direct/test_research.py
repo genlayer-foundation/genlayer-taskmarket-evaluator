@@ -3,7 +3,7 @@ import pytest
 from .conftest import model_reply
 
 PROGRAM = "contracts/taskmarket_research.py"
-META = {"rubric_version":"taskmarket-posted-brief-v1", "comparison_policy":"public-research/v1",
+META = {"rubric_version":"taskmarket-posted-brief-v1", "comparison_policy":"public-research/v2",
         "ranked_bounty":True, "decision_policy":"pass-fail"}
 DOC = "https://docs.genlayer.com/start"
 URL = "https://docs.genlayer.com/next"
@@ -65,6 +65,28 @@ def test_no_web_needed(direct_vm,direct_deploy):
     contract=deploy(direct_deploy,"Translate hello into French.","Bonjour")
     assert contract.get_result()["verdict"]=="approve"
     assert contract.get_web_evidence()["reads"]==[]
+
+
+@pytest.mark.parametrize("requirement", [
+    "Includes 2-3 working links to official sources.",
+    "Supply 2–3 different URLs.",
+    "Provide two to three primary sources.",
+    "Cite between two and three public references.",
+])
+def test_source_range_requires_its_lower_endpoint(direct_vm,direct_deploy,requirement):
+    urls = [DOC, URL]
+    for i, url in enumerate(urls):
+        direct_vm.mock_web(url, {"status":200, "body":"Published record " + str(i)})
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[1,2]}))
+    direct_vm.mock_llm('"remaining_reads": 4',model_reply(response(["P1.1","P2.1"])))
+    contract = deploy(direct_deploy,"Write 300-500 words. " + requirement,"\n".join(urls))
+    assert contract.get_result()["verdict"]=="approve"
+    assert len(contract.get_web_evidence()["citations"])==2
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert direct_vm.run_validator()
+    proposal = {"card":response(["P1.1"]), "reads":[urls], "failed":[],
+                "cited":{"P1.1":[urls[0],"Published record 0"]}}
+    assert not direct_vm.run_validator(leader_result=proposal)
 
 
 def test_five_sources_needed_for_an_approval(direct_vm,direct_deploy):

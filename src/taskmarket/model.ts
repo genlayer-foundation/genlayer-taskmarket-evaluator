@@ -181,11 +181,12 @@ export type RequesterResolution = {
   workerFeeUnits: string;
   workerStakeReturnUnits?: string;
 };
+type ResearchPolicy = "public-research/v1" | "public-research/v2";
 export type Job = {
-  researchPolicy?: "public-research/v1";
+  researchPolicy?: ResearchPolicy;
   faucetReportUrl?: string;
   faucetArchive?: {cutoffUTC: string; sha256: string};
-  juryPolicy?: "proposal-review/v1" | "proposal-review/v2" | "proposal-review/v3" | "proposal-review/v4" | "document-ranking/v1" | "faucet-ranking/v1" | "public-research/v1";
+  juryPolicy?: "proposal-review/v1" | "proposal-review/v2" | "proposal-review/v3" | "proposal-review/v4" | "document-ranking/v1" | "faucet-ranking/v1" | ResearchPolicy;
   fundedJuryRotations?: number;
   fundedBountyRotations?: number; // Original bounty journals.
   id: Hash;

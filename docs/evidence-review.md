@@ -43,7 +43,9 @@ Use `Web evidence: none` for files only. A `Web evidence:` list of hostnames kee
 
 ## Bradbury trials
 
-These four standalone juries used synthetic assignments and real public pages. Each transaction has the same program as [the research contract](../contracts/taskmarket_research.py). The tests used test GEN. They did not create Taskmarket jobs, change previous decisions or transfer OUSD.
+These four standalone juries used synthetic assignments and real public pages with the original research policy. The tests used test GEN. They did not create Taskmarket jobs, change previous decisions or transfer OUSD.
+
+For newly enrolled research jobs, [the current research contract](../contracts/taskmarket_research.py) uses the lower end of a requested range as the minimum number of distinct sources. For “2–3 working links”, two verified sources meet the minimum. The jury still checks the full requirement. Existing research jobs keep [their previous program](../contracts/legacy/taskmarket_research_v1.py) for all remaining entries.
 
 | What the jury had to establish | Evidence and result |
 | --- | --- |
