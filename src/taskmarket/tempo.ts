@@ -102,8 +102,15 @@ const evaluator34: Record<number, string> = {
   4217: "0x8b341ad9ee9c006bf85ad2a66046ff809783bff5",
   42431: "0x3763ae8e6f64ef7d0ed1e181c0ebbf911eaa0b4a",
 };
+// Revision 35 moves timeout handling into a separate facet. Discovery still
+// requires EvaluatorAssigned and each verdict checks the evaluator of record.
+const evaluator35: Record<number, string> = {
+  4217: "0x78cb9c3a969edfa7b461b073786dad9c76381ead",
+  42431: "0xf2415b849a379f42e20ce43d66f5fc2d67d22114",
+};
 
 function verifyRevision(revision: bigint) {
+  if (revision === 35n) return evaluator35;
   if (revision === 34n) return evaluator34;
   if (revision === 32n || revision === 33n) return evaluator32;
   if (revision === 31n) return null;

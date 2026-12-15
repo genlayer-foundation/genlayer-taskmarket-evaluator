@@ -7,7 +7,9 @@ describe("worker startup network discovery", () => {
   const oldTest = "0x23d91993e55C66e566b47852AdBDA8088c1AAEEA";
   const newMain = "0x8b341ad9ee9c006Bf85Ad2A66046Ff809783bFf5";
   const newTest = "0x3763ae8E6f64EF7d0eD1e181C0EBBf911eaA0B4a";
-  it.each([[32n,oldMain,oldTest],[33n,oldMain,oldTest],[34n,newMain,newTest]] as const)(
+  const main35 = "0x78cB9c3a969edFA7b461b073786dAd9c76381EAD";
+  const test35 = "0xf2415b849A379f42e20CE43d66f5Fc2d67d22114";
+  it.each([[32n,oldMain,oldTest],[33n,oldMain,oldTest],[34n,newMain,newTest],[35n,main35,test35]] as const)(
     "pins both evaluator methods to their chain at revision %s", (revision,main,test) => {
     expect(() => verifyEvaluatorFacets(4217,revision,[main,main])).not.toThrow();
     expect(() => verifyEvaluatorFacets(42431,revision,[test,test])).not.toThrow();
@@ -18,6 +20,9 @@ describe("worker startup network discovery", () => {
     expect(() => verifyEvaluatorFacets(1,revision,[main,main])).toThrow("contracts");
   });
   it("rejects evaluator addresses from a different revision of the same chain", () => {
+    expect(() => verifyEvaluatorFacets(4217,35n,[newMain,newMain])).toThrow("contracts");
+    expect(() => verifyEvaluatorFacets(42431,35n,[test35,newTest])).toThrow("contracts");
+    expect(() => verifyEvaluatorFacets(4217,34n,[main35,main35])).toThrow("contracts");
     expect(() => verifyEvaluatorFacets(4217,34n,[oldMain,oldMain])).toThrow("contracts");
     expect(() => verifyEvaluatorFacets(42431,34n,[newTest,oldTest])).toThrow("contracts");
     expect(() => verifyEvaluatorFacets(4217,33n,[newMain,newMain])).toThrow("contracts");
@@ -25,13 +30,13 @@ describe("worker startup network discovery", () => {
   });
   it("still accepts revision 31 and stops on unreviewed upgrades", () => {
     expect(() => verifyEvaluatorFacets(4217,31n,[oldMain,oldMain])).not.toThrow();
-    expect(() => verifyEvaluatorFacets(4217,35n,[newMain,newMain])).toThrow("revision 35");
+    expect(() => verifyEvaluatorFacets(4217,36n,[main35,main35])).toThrow("revision 36");
   });
   it("reports an incompatible live upgrade despite a healthy scan and recovers only on verified pins", async () => {
     const reports: string[] = [];
-    const pin = chainId === 4217 ? newMain : newTest;
-    const old = chainId === 4217 ? oldMain : oldTest;
-    let revision = 34n, failRead = false;
+    const pin = chainId === 4217 ? main35 : test35;
+    const old = chainId === 4217 ? newMain : newTest;
+    let revision = 35n, failRead = false;
     let finalize: typeof pin | typeof old = pin;
     const check = watchEvaluatorDeployment(state => reports.push(state), async () => {
       if (failRead) throw new Error("RPC timeout");
@@ -39,13 +44,13 @@ describe("worker startup network discovery", () => {
     });
     await check();
     expect(reports).toEqual([]);
-    revision = 35n;
+    revision = 36n;
     await check();
     await check();
     failRead = true;
     await expect(check()).rejects.toThrow("RPC timeout");
     failRead = false;
-    revision = 34n;
+    revision = 35n;
     finalize = old;
     await check();
     expect(reports).toEqual(["waiting-for-taskmarket"]);
