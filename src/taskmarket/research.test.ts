@@ -33,20 +33,23 @@ describe("automatic evidence enrollment",()=>{
       db.track(id,terms(brief,mode),id,undefined,brief);
       const job=db.get(id)!;
       await pinJuryPolicy(job,()=>db.save(job),async()=>5n);
-      expect(db.get(id)?.juryPolicy==="public-research/v2").toBe(automatic);
+      expect(db.get(id)?.juryPolicy==="public-research/v3").toBe(automatic);
       expect(job.fundedJuryRotations).toBe(5);
     } finally {db.close();}
   });
 
-  it("keeps the original source for an existing research bounty, including its later entries",async()=>{
+  it.each([
+    ["public-research/v1","7eaf5ef2eb603ef50ce02b544e7cfb35bad3538072948b3c317c197cf5d74562"],
+    ["public-research/v2","87063b583e2e1d5305534b7d973b8bae995d7e5a31aaad3f50ab56fdc1e27849"],
+  ] as const)("keeps %s byte-identical for an existing bounty, including its later entries",async(policy,sha)=>{
     const brief="Includes 2-3 working links to official sources.", id=digest(brief);
     const previous:Job={id,agreement:terms(brief,"bounty"),phase:"tracked",judgments:[],
-      researchPolicy:"public-research/v1",updated:"2026-12-13T15:36:36.000Z"};
+      researchPolicy:policy,updated:"2026-12-13T15:36:36.000Z"};
     await pinJuryPolicy(previous,()=>{},async()=>5n);
-    expect(previous.juryPolicy).toBe("public-research/v1");
+    expect(previous.juryPolicy).toBe(policy);
     const original = juryProgram(previous.juryPolicy);
-    expect(createHash("sha256").update(original).digest("hex")).toBe("7eaf5ef2eb603ef50ce02b544e7cfb35bad3538072948b3c317c197cf5d74562");
-    expect(juryProgram("public-research/v2").equals(original)).toBe(false);
+    expect(createHash("sha256").update(original).digest("hex")).toBe(sha);
+    expect(juryProgram("public-research/v3").equals(original)).toBe(false);
     const next:Job=JSON.parse(JSON.stringify(previous));
     next.judgments=[{milestone:"prize",tx:digest("started")},{milestone:"prize"}];
     await pinJuryPolicy(next,()=>{throw Error("unexpected rewrite");},async()=>10n);
@@ -79,7 +82,7 @@ describe("automatic evidence enrollment",()=>{
       await pinJuryPolicy(pinned,()=>{throw Error("unexpected rewrite");},async()=>10n);
       expect(inputs(pinned,j)).toEqual(before);
       expect(JSON.parse(before[3])).not.toHaveProperty("taskReference");
-      for (const juryPolicy of ["public-research/v1","public-research/v2"] as const) {
+      for (const juryPolicy of ["public-research/v1","public-research/v2","public-research/v3"] as const) {
         expect(JSON.parse(inputs({...pinned,juryPolicy},j)[3])).toMatchObject({taskReference:"TSK-ABCDEF12",comparison_policy:juryPolicy});
       }
     } finally {db.close();}

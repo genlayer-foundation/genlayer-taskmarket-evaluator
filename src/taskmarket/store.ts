@@ -45,7 +45,7 @@ export class Journal {
       phase: "tracked",
       ...(source && {faucetReportUrl:source}),
       ...(!existing && postedText && postedDescriptionHash && digest(postedText) === postedDescriptionHash &&
-        automaticResearch(agreement, postedText, source) && {researchPolicy:"public-research/v2" as const}),
+        automaticResearch(agreement, postedText, source) && {researchPolicy:"public-research/v3" as const}),
       ...(postedDescriptionHash && {postedDescriptionHash}),
       ...(project && {project}),
       agreement,

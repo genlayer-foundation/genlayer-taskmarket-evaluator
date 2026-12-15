@@ -45,7 +45,9 @@ Use `Web evidence: none` for files only. A `Web evidence:` list of hostnames kee
 
 These four standalone juries used synthetic assignments and real public pages with the original research policy. The tests used test GEN. They did not create Taskmarket jobs, change previous decisions or transfer OUSD.
 
-For newly enrolled research jobs, [the current research contract](../contracts/taskmarket_research.py) uses the lower end of a requested range as the minimum number of distinct sources. For “2–3 working links”, two verified sources meet the minimum. The jury still checks the full requirement. Existing research jobs keep [their previous program](../contracts/legacy/taskmarket_research_v1.py) for all remaining entries.
+For newly enrolled research jobs, [the current research contract](../contracts/taskmarket_research.py) keeps the worker’s detected HTTPS links visible to both the leader and validators after they open a page. This helps the jury distinguish two pages on the same site and separate links in the submission from extra sources found during research. The jury still checks whether the links work and support the claims. For “2–3 working links”, two verified sources meet the minimum.
+
+If repeated attempts produce an invalid scorecard, the failure receipt identifies the last invalid field, such as a missing citation or an invalid confidence value. This diagnostic does not establish how a validator voted or assign a score to the worker. Existing jobs retain the program pinned at enrollment, including [v1](../contracts/legacy/taskmarket_research_v1.py) and [v2](../contracts/legacy/taskmarket_research_v2.py), for later entries and replacement juries.
 
 | What the jury had to establish | Evidence and result |
 | --- | --- |

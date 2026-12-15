@@ -37,14 +37,15 @@ const juryPrograms = {
   "proposal-review/v4": readFileSync(fileURLToPath(new URL("taskmarket_file_claim.py", contracts))),
   "document-ranking/v1": documentRankingCode,
   "public-research/v1": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v1.py", contracts))),
-  "public-research/v2": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
+  "public-research/v2": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v2.py", contracts))),
+  "public-research/v3": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
   "faucet-ranking/v1": readFileSync(fileURLToPath(new URL("taskmarket_faucet_ranking.py", contracts))),
 } satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
 export function juryProgram(policy: Job["juryPolicy"]) {
   return policy ? juryPrograms[policy] : code;
 }
 function isResearch(policy: Job["juryPolicy"]) {
-  return policy === "public-research/v1" || policy === "public-research/v2";
+  return policy === "public-research/v1" || policy === "public-research/v2" || policy === "public-research/v3";
 }
 const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",

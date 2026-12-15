@@ -181,7 +181,7 @@ export type RequesterResolution = {
   workerFeeUnits: string;
   workerStakeReturnUnits?: string;
 };
-type ResearchPolicy = "public-research/v1" | "public-research/v2";
+type ResearchPolicy = "public-research/v1" | "public-research/v2" | "public-research/v3";
 export type Job = {
   researchPolicy?: ResearchPolicy;
   faucetReportUrl?: string;

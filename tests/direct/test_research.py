@@ -3,7 +3,7 @@ import pytest
 from .conftest import model_reply
 
 PROGRAM = "contracts/taskmarket_research.py"
-META = {"rubric_version":"taskmarket-posted-brief-v1", "comparison_policy":"public-research/v2",
+META = {"rubric_version":"taskmarket-posted-brief-v1", "comparison_policy":"public-research/v3",
         "ranked_bounty":True, "decision_policy":"pass-fail"}
 DOC = "https://docs.genlayer.com/start"
 URL = "https://docs.genlayer.com/next"
@@ -22,6 +22,59 @@ def response(refs=None, status="pass", reason="The submitted facts match the pub
 def site(vm):
     vm.mock_web(DOC, {"status":200, "body":'<p>Read the guide</p><a href="/next">Network</a>'})
     vm.mock_web(URL, {"status":200, "body":FACT})
+
+
+def test_submission_links_remain_identifiable_after_reading(direct_vm,direct_deploy):
+    # One host, two different pages. The buyer's URL and the discovery index
+    # must not be attributed to the worker. A repeated URL is still one page.
+    root = "https://taskmarket.internetcourt.org/"
+    explorer = root + "explorer"
+    links = f'"submitted_sources": {{"2": "{root}", "3": "{explorer}", "4": "{DOC}"}}'
+    for url in (root, explorer, DOC):
+        direct_vm.mock_web(url, {"status":200, "body":"Verified page at " + url})
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[2,3,4]}))
+    direct_vm.mock_llm(links,model_reply(response(["P1.1","P2.1","P3.1"])))
+    contract=deploy(direct_deploy,"Read https://example.org/brief and include 2-3 working links.",
+                    f"[guide]({root}) and [explorer]({explorer})\n{DOC}\n{DOC}#more")
+    assert contract.get_web_evidence()["reads"] == [[root,explorer,DOC]]
+    assert contract.get_result()["verdict"]=="approve"
+    direct_vm.clear_mocks()
+    for url in (root, explorer, DOC):
+        direct_vm.mock_web(url, {"status":200, "body":"Verified page at " + url})
+    direct_vm.mock_llm(links,model_reply({"fair":True}))
+    assert direct_vm.run_validator()
+
+
+def test_discovery_index_does_not_count_as_a_submitted_link(direct_vm,direct_deploy):
+    index = "https://docs.genlayer.com/llms.txt"
+    direct_vm.mock_web(index, {"status":200, "body":"Documentation directory"})
+    direct_vm.mock_llm('"submitted_sources": {}',model_reply(response([], "defect", "Missing links")))
+    contract=deploy(direct_deploy,"Include working links to docs.genlayer.com.","[source omitted]")
+    assert contract.get_result()["verdict"]=="reject"
+
+
+def test_repair_tells_leader_how_many_pages_are_missing(direct_vm,direct_deploy):
+    for url in [DOC,URL]:
+        direct_vm.mock_web(url, {"status":200, "body":FACT})
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[1,2]}))
+    direct_vm.mock_llm("Distinct pages cited 1, need at least 2",model_reply(response(["P1.1","P2.1"])))
+    direct_vm.mock_llm('"remaining_reads": 4',model_reply(response(["P1.1","P1.1"])))
+    contract=deploy(direct_deploy,"Include 2-3 working links.",DOC+" "+URL)
+    assert contract.get_result()["verdict"]=="approve"
+    assert contract.get_web_evidence()["reads"] == [[DOC,URL]]
+
+
+@pytest.mark.parametrize("bad,field", [
+    ({"confidence":"untrusted text"}, "confidence"),
+    ({"checks":[{"refs":[]}]}, "refs"),
+    ({"checks":[]}, "source minimum"),
+    ({"reason":"untrusted text"*140, "status":"defect", "score":0}, "reason"),
+])
+def test_research_failure_reports_only_fixed_field(direct_vm,direct_deploy,bad,field):
+    direct_vm.mock_llm("Choose your next step",model_reply({**response(),**bad}))
+    with pytest.raises(Exception,match="scorecard / "+field) as error:
+        deploy(direct_deploy,"Include 2-3 working links.",DOC)
+    assert "untrusted text" not in str(error.value)
 
 
 def test_followup_and_fairness_vote(direct_vm,direct_deploy):

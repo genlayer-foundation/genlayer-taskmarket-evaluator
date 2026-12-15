@@ -134,7 +134,7 @@ describe("finalized assignment pickup",()=>{
       await new Assignments(db,wallet,io).tick();
       expect(io.assignedTasks.mock.calls).toEqual([[wallet,150001n,250000n],[wallet,50001n,150000n]]);
       expect(db.list().map(j=>j.id)).toEqual([id]);
-      expect(db.get(id)).toMatchObject({postedDescriptionHash:digest(post.description),phase:"tracked",researchPolicy:"public-research/v2"});
+      expect(db.get(id)).toMatchObject({postedDescriptionHash:digest(post.description),phase:"tracked",researchPolicy:"public-research/v3"});
       expect(io.taskDetail.mock.calls.flat()).not.toContain(foreign);
       head+=1n;now=31000;
       await new Assignments(db,wallet,io).tick();
