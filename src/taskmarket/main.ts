@@ -91,6 +91,7 @@ async function main() {
     return;
   }
   let noticeTimer: ReturnType<typeof setInterval> | undefined;
+  let deploymentTimer: ReturnType<typeof setInterval> | undefined;
   let notices: CaseNotices | undefined;
   let assignmentPoll: Promise<void> | undefined;
   try {
@@ -194,6 +195,16 @@ async function main() {
       throw new Error("Specify the requester addresses eligible for automatic enrollment");
     const assignments = !offer && (command === "work" || command === "once") ? new Assignments(db,wallet) : undefined;
     reportStartup("ready");
+    if (command === "work" && process.env.TASKMARKET_WORKER_STATUS) {
+      const check = tempo.watchEvaluatorDeployment(reportStartup);
+      let checking = false;
+      deploymentTimer = setInterval(() => {
+        if (checking) return;
+        checking = true;
+        check().catch(() => console.error("Taskmarket deployment health check unavailable"))
+          .finally(() => { checking = false; });
+      }, 60_000);
+    }
     let cursor: string | undefined;
     do {
       if (assignments && !assignmentPoll) {
@@ -225,6 +236,7 @@ async function main() {
     } while (command !== "once");
   } finally {
     clearInterval(noticeTimer);
+    clearInterval(deploymentTimer);
     await assignmentPoll;
     await notices?.drain();
     db.close();

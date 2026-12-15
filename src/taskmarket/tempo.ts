@@ -117,20 +117,48 @@ export function verifyEvaluatorFacets(network: number, revision: bigint, facets:
     throw new Error("Unexpected Taskmarket evaluator contracts on chain " + network);
 }
 
-export async function preflight() {
-  const [config, network, revision, ...facets] = await Promise.all([
-    readNetworkInfo(),
+async function evaluatorDeployment(blockTag: "latest" | "finalized") {
+  const {number:blockNumber} = await client.getBlock({blockTag,includeTransactions:false});
+  const [network, revision, ...facets] = await Promise.all([
     client.getChainId(),
-    client.readContract({ ...at, functionName: "diamondVersion" }),
+    client.readContract({ ...at, blockNumber, functionName: "diamondVersion" }),
     ...[
       "evaluate(bytes32,uint8,uint16,uint16,bytes32,(address,uint256,uint16)[])",
       "finalizeVerdict(bytes32)",
     ].map((sig) =>
-      client.readContract({ ...at, functionName: "facetAddress", args: [toFunctionSelector(sig)] }),
+      client.readContract({ ...at, blockNumber, functionName: "facetAddress", args: [toFunctionSelector(sig)] }),
     ),
   ]);
+  return {network,revision,facets};
+}
+
+function verifyDeployment({network,revision,facets}: Awaited<ReturnType<typeof evaluatorDeployment>>) {
   if (network !== chainId) throw new Error("Unexpected Tempo chain " + network);
   verifyEvaluatorFacets(network, revision, facets);
+}
+
+// Assignment logs can keep advancing even when state() rejects every task.
+// Only a coherent onchain read can change the last verified readiness state.
+export function watchEvaluatorDeployment(
+  report: (state: "waiting-for-taskmarket" | "ready") => void,
+  read = () => evaluatorDeployment("finalized"),
+) {
+  let ready = true; // Installed only after successful startup preflight.
+  return async () => {
+    const deployment = await read();
+    let compatible = true;
+    try { verifyDeployment(deployment); }
+    catch { compatible = false; }
+    if (compatible === ready) return;
+    report(compatible ? "ready" : "waiting-for-taskmarket");
+    ready = compatible;
+  };
+}
+
+export async function preflight() {
+  const [config, deployment] = await Promise.all([readNetworkInfo(),evaluatorDeployment("latest")]);
+  verifyDeployment(deployment);
+  const {network,revision,facets} = deployment;
   if (config === null) throw new DiscoveryUnavailable();
   if (
     config?.contractAddress !== diamond.toLowerCase() ||

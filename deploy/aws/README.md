@@ -86,6 +86,8 @@ A push to Foundation main runs CI. After all three test jobs pass, GitHub builds
 
 Testnet can report `waiting-for-taskmarket` when the testnet discovery service is unavailable. The worker retries the full network check before it starts processing work. The monitor reports the wait and its scan lag. Mainnet promotion requires a ready mainnet worker.
 
+After startup each worker rechecks the chain, Taskmarket revision and both evaluator functions at one finalized block every minute. A confirmed mismatch reports `waiting-for-taskmarket` even when assignment scans keep advancing. An RPC error preserves the last verified status. The next compatible read restores `ready`. These checks only report health and never authorize a new revision or change a case.
+
 Run the **Evaluator health** workflow on main to read the latest timestamped host sample, backup checks, scan cursors, publication delay, retry counts and the six existing alarm states. The host samples every minute. A missing or stale report fails the read. The workflow summary is visible in the public repository and contains operational counters only. Existing CloudWatch alarms retain their notification settings.
 
 ### Foundation administrator setup

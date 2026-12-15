@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {readNetworkInfo, verifyEvaluatorFacets} from "./tempo.js";
+import {readNetworkInfo, verifyEvaluatorFacets, watchEvaluatorDeployment} from "./tempo.js";
 import {chainId, diamond, ousd} from "./model.js";
 
 describe("worker startup network discovery", () => {
@@ -26,6 +26,36 @@ describe("worker startup network discovery", () => {
   it("still accepts revision 31 and stops on unreviewed upgrades", () => {
     expect(() => verifyEvaluatorFacets(4217,31n,[oldMain,oldMain])).not.toThrow();
     expect(() => verifyEvaluatorFacets(4217,35n,[newMain,newMain])).toThrow("revision 35");
+  });
+  it("reports an incompatible live upgrade despite a healthy scan and recovers only on verified pins", async () => {
+    const reports: string[] = [];
+    const pin = chainId === 4217 ? newMain : newTest;
+    const old = chainId === 4217 ? oldMain : oldTest;
+    let revision = 34n, failRead = false;
+    let finalize: typeof pin | typeof old = pin;
+    const check = watchEvaluatorDeployment(state => reports.push(state), async () => {
+      if (failRead) throw new Error("RPC timeout");
+      return {network:chainId,revision,facets:[pin,finalize]};
+    });
+    await check();
+    expect(reports).toEqual([]);
+    revision = 35n;
+    await check();
+    await check();
+    failRead = true;
+    await expect(check()).rejects.toThrow("RPC timeout");
+    failRead = false;
+    revision = 34n;
+    finalize = old;
+    await check();
+    expect(reports).toEqual(["waiting-for-taskmarket"]);
+    finalize = pin;
+    await check();
+    await check();
+    expect(reports).toEqual(["waiting-for-taskmarket","ready"]);
+    finalize = old;
+    await check();
+    expect(reports.at(-1)).toBe("waiting-for-taskmarket");
   });
   it("allows retry only for unavailable discovery and preserves the selected network", async () => {
     const record = {chainId, contractAddress:diamond, tokenAddress:ousd, tokenSymbol:"OUSD", paymentMethod:"mpp-tempo"};
