@@ -105,7 +105,7 @@ export class Assignments {
     try { await this.scan(); } catch (error) {console.error("Assignment scan pending", error instanceof Error ? error.message : "Tempo unavailable");}
     // One unavailable or unsupported posting cannot hold the cursor or block other cases.
     const db = this.journal.db;
-    const rows = db.prepare("SELECT task FROM assignment_queue WHERE wallet=? AND retry_at<=? ORDER BY retry_at,rowid LIMIT 12")
+    const rows = db.prepare("SELECT task,retry_at FROM assignment_queue WHERE wallet=? AND retry_at<=? ORDER BY retry_at,rowid LIMIT 12")
       .all(this.wallet,this.io.now());
     for (const row of rows) {
       const id = hash.parse(row.task);
@@ -119,8 +119,13 @@ export class Assignments {
             .run(id,error.code === "faucet" ? "web" : error.code,this.io.now());
         else db.prepare("DELETE FROM assignment_public_issues WHERE task=?").run(id);
         const reason = error instanceof Error ? error.message.slice(0,250) : "Assignment lookup unavailable";
+        // A posting can reach Tempo before its public metadata is ready. Allow
+        // one early recheck, then keep the hourly backoff for persistent holds.
+        let delay = 30_000;
+        if (error instanceof PublicPostingIssue) delay = 300_000;
+        else if (error instanceof Review) delay = row.retry_at === 0 ? 300_000 : 3_600_000;
         db.prepare("UPDATE assignment_queue SET retry_at=?,reason=? WHERE wallet=? AND task=?")
-          .run(this.io.now()+(error instanceof PublicPostingIssue ? 300_000 : error instanceof Review ? 3_600_000 : 30_000),reason,this.wallet,id);
+          .run(this.io.now()+delay,reason,this.wallet,id);
       }
     }
   }

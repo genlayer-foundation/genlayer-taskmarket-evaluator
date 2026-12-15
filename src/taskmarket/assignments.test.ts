@@ -51,6 +51,32 @@ describe("the terms on a public posting", () => {
   });
 });
 describe("finalized assignment pickup",()=>{
+  it("rechecks a new posting after five minutes and still requires verified public visibility",async()=>{
+    const db=new Journal(":memory:");
+    const wallet=fixtureAddress("1"),buyer=fixtureAddress("2"),id=digest("pending visibility");
+    let now=0;
+    const io={
+      finalizedHeight:async()=>100n,now:()=>now,assignedTasks:async()=>[id],
+      state:async()=>({task:{id,requester:buyer,mode:claimMode,status:7,reward:post.reward,feeBps:0,stakeAmount:0n,stakeRequired:false},
+        config:{evaluator:wallet,evaluatorStake:0n,evaluatorFeeBps:0},verdict:{issued:false},transformingHook:false}) as MarketState,
+      taskDetail:vi.fn(async()=>({requester:buyer,evaluator:wallet,taskVisibility:now?"public":"unlisted",hasAccessPassword:false,
+        submissionVisibility:"public",mode:"claim",description:post.description,projectId:null,platformFeeBps:0}) as Awaited<ReturnType<typeof taskDetail>>)};
+    try {
+      await new Assignments(db,wallet,io).tick();
+      expect(db.list()).toEqual([]);
+      expect(db.db.prepare("SELECT * FROM assignment_public_issues").all()).toEqual([]);
+      now=299999;
+      const resumed=new Assignments(db,wallet,io);
+      await resumed.tick();
+      expect(io.taskDetail).toHaveBeenCalledTimes(1);
+      expect(db.get(id)).toBeUndefined();
+      now++;
+      await resumed.tick();
+      expect(io.taskDetail).toHaveBeenCalledTimes(2);
+      expect(db.get(id)?.phase).toBe("tracked");
+      expect(db.db.prepare("SELECT * FROM assignment_queue").all()).toEqual([]);
+    } finally {db.close();}
+  });
   it("recovers omitted logs behind a saved cursor without bypassing checks or resetting retries",async()=>{
     const db=new Journal(":memory:");
     const wallet=fixtureAddress("1"),buyer=fixtureAddress("2");
@@ -72,7 +98,7 @@ describe("finalized assignment pickup",()=>{
       expect(io.assignedTasks.mock.calls).toEqual([[wallet,53850858n,head]]);
       expect(db.list().map(j=>j.id)).toEqual([missed]);
       expect(cursor()).toEqual({first_block:0,next_block:Number(head+1n)});
-      expect(queue()).toEqual([{task:privateId,retry_at:3600000}]);
+      expect(queue()).toEqual([{task:privateId,retry_at:300000}]);
       now=10000; head++;
       await scanner.tick(); // A normal forward read returned no events.
       expect(io.assignedTasks.mock.calls.slice(1)).toEqual([[wallet,head,head]]);
@@ -85,8 +111,8 @@ describe("finalized assignment pickup",()=>{
       await scanner.tick();
       expect(db.list().map(j=>j.id).sort()).toEqual([missed,delayed].sort());
       expect(cursor()).toEqual({first_block:0,next_block:Number(head+1n)});
-      expect(queue()).toEqual([{task:privateId,retry_at:3600000}]);
-      expect(io.taskDetail.mock.calls.flat()).toEqual([missed,privateId,delayed]);
+      expect(queue()).toEqual([{task:privateId,retry_at:3900000}]);
+      expect(io.taskDetail.mock.calls.flat()).toEqual([missed,privateId,privateId,delayed]);
       expect(io.state.mock.calls.flat().filter(id=>id===missed)).toHaveLength(1);
     } finally {db.close();}
   });
