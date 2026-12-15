@@ -97,6 +97,11 @@ describe("evidence limits before funding",()=>{
     ["Deliver the vector artwork as SVG exports.", "cannot inspect images"],
     ["Run the tests and include the revision.", "cannot sign in or run programs"],
     ["Cite ten distinct sources.", "at most six pages"],
+    ["At least 10 entries in the main fully funded list, each with a working official link.", "at most six pages"],
+    ["List seven grants. Include an official URL for each.", "at most six pages"],
+    ["Find 8 providers and cite one source per provider.", "at most six pages"],
+    ["Check at least 7 working links.", "at most six pages"],
+    ["Verify 1000 distinct sources.", "at most six pages"],
     ["Document a merged change.", "dated, direct evidence"],
     ["Show a merged PR with credit.", "match the GitHub author"],
     ["Verify an agent payout.", "dated transfer receipt"],
@@ -111,6 +116,17 @@ describe("evidence limits before funding",()=>{
       const preview=previewPosting(settings,brief,"1");
       expect(preview.eligible && preview.evidenceNotes.some(note=>note.includes("JavaScript"))).toBe(false);
     }
+  });
+  it.each([
+    "List 6 entries, each with a working official link.",
+    "List ten awards from the same official source.",
+    "Write 500 words about 3 grants. Cite one source for each.",
+    "Find scholarships in 2027, each with a link.",
+    "List ten entries, each with an official link. Do not browse.",
+    "List 10 entries, each with an official link.\nWeb evidence: example.org",
+  ])("avoids six-page warnings for %s",brief=>{
+    const preview=previewPosting(settings,brief,"1");
+    expect(preview.eligible && !preview.evidenceNotes.some(note=>note.includes("six pages"))).toBe(true);
   });
   it.each(["campaign","pitch","auction","benchmark"])("does not grant settlement authority for %s",mode=>{
     expect(previewPosting({...settings,mode},"Research the public data.","1")).toEqual({eligible:false,code:"mode"});

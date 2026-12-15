@@ -143,12 +143,18 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   const decision = stage === "provisional" && ms.length === 1 ? milestoneLabel(ms[0]) : juryLabels[stage];
   card.append(meta, element("h2", decision), element("p", headline, "case-brief"));
   if (note) card.append(element("p", note));
-  if (["enrolled","entries_open"].includes(stage) && guidance.mentionsMedia?.(row.brief)) {
+  const beforeDelivery = stage === "enrolled" || stage === "entries_open";
+  const media = beforeDelivery && guidance.mentionsMedia?.(row.brief);
+  const manySources = beforeDelivery && !row.rulings.some(r => r.webDomains?.length) && guidance.mayNeedMoreReads?.(row.brief);
+  if (media) {
     const consequence = stage === "entries_open" ?
       "One unsupported attachment makes the whole bounty entry ineligible, even with a written explanation." :
       "An unsupported attachment can prevent the jury from evaluating the submission.";
     card.append(element("p", "Submit up to 48 KiB of supported UTF-8 text. The jury cannot inspect images, PDFs, audio, video or other binary attachments. " + consequence, "file-notice"));
-  } else if (stage === "enrolled" || stage === "submitted" || stage === "entries_open") {
+  }
+  if (manySources) {
+    card.append(element("p", "Automatic research covers at most six pages per entry or milestone. Include every reference the buyer requires. Where the brief allows, cite a page that supports several items.", "file-notice"));
+  } else if (!media && (beforeDelivery || stage === "submitted")) {
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
   if (buyerAction) card.append(element("p", missedSubmissionText(submissionClosedAt)), link("View task on Taskmarket", network.task + row.id));

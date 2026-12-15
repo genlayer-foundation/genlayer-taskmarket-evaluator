@@ -57,10 +57,12 @@ it("states file limits while awaiting bounty entries and clears the note when ju
   expect(status.textContent).toBe("Awaiting close of entries");
   expect(JSON.stringify(list)).toContain("48 KiB");
   expect(JSON.stringify(list)).toContain("cannot inspect images");
+  expect(JSON.stringify(list)).toContain("six pages");
   record.phase="evaluating";
   record.milestones=[{...final,status:"Proposing"}];
   await vi.advanceTimersByTimeAsync(1000);
   expect(JSON.stringify(list)).not.toContain("48 KiB");
+  expect(JSON.stringify(list)).not.toContain("six pages");
 });
 
 it("shows a later Taskmarket payment on the open claim without attributing it to the jury",async()=>{

@@ -3,10 +3,10 @@ import {checkFaucetPosting} from "./faucetEvidence.js";
 import {parseUnits} from "viem";
 import {checkSettings, type PostingSettings, UnsupportedPosting} from "./eligibility.js";
 import {postedTerms} from "./postedTerms.js";
-import {mentionsMedia} from "./eligibilityReason.js";
+import {mayNeedMoreReads, mentionsMedia} from "./eligibilityReason.js";
 
 // These are buyer-facing suggestions, never financial eligibility tests.
-function evidenceNotes(text:string, automatic:boolean) {
+function evidenceNotes(text:string, automatic:boolean, pageLimitWarning:boolean) {
   const notes:string[]=[];
   if (mentionsMedia(text))
     notes.push("The jury cannot inspect images, PDFs, audio, video or other binary attachments. For a written deliverable, require Markdown or plain text up to 48 KiB total. If payment depends on binary files, choose an evaluator who can review them.");
@@ -14,9 +14,8 @@ function evidenceNotes(text:string, automatic:boolean) {
     notes.push("The judges cannot sign in or run programs. Require public test results that identify the exact version, author and date.");
   if (automatic && /\b(?:dashboards?|leaderboards?|genlayer (?:points|portal)|portal\.genlayer\.foundation|(?:points|rewards?) portal)\b/i.test(text))
     notes.push("A public dashboard may show the jury only a title. Ask for dated documentation or a direct public data link that shows the required facts with JavaScript disabled.");
-  if (automatic && (/\b(?:[7-9]|[1-9]\d+|seven|eight|nine|ten) (?:distinct |primary |official |public )*(?:sources|pages|links|urls|references)\b/i.test(text) ||
-      new Set(text.match(/https:\/\/[^\s]+/gi)).size > 6))
-    notes.push("The jury can read at most six pages per entry or milestone. If every record needs checking, provide a consolidated public dataset or narrow the request.");
+  if (pageLimitWarning)
+    notes.push("The jury can read at most six pages per entry or milestone. If each item needs its own page, narrow the request or allow a public source that covers several items.");
   if (automatic && /\b(?:pull request|merged? (?:a |the )?pr|pr (?:merge|credit)|github\.com\/[^/\s]+\/[^/\s]+\/pull\/)\b/i.test(text))
     notes.push("Require the pull request URL and dated, direct evidence of any required credit. Specify how to match the GitHub author to the worker. A closed pull request alone does not establish a merge.");
   else if (automatic && /\b(?:payout|paid (?:the|by|on)|proof of payment|payment receipt|refund(?:ed)?)\b/i.test(text))
@@ -34,8 +33,9 @@ export function previewPosting(settings: PostingSettings, description: string, a
     const agreement = postedTerms({mode:settings.mode, description, reward:parseUnits(amount, 6), feeBps:0});
     const faucetReport = checkFaucetPosting(agreement);
     const automatic = automaticResearch(agreement, description, faucetReport);
+    const pageLimitWarning = automatic && mayNeedMoreReads(description);
     return {eligible:true as const, milestones:agreement.milestones, faucetReport,
-      automaticResearch:automatic, evidenceNotes:evidenceNotes(description, automatic)};
+      automaticResearch:automatic, pageLimitWarning, evidenceNotes:evidenceNotes(description, automatic, pageLimitWarning)};
   } catch (error) {
     if (error instanceof UnsupportedPosting) return {eligible:false as const, code:error.code};
     throw error;

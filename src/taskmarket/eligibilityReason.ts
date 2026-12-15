@@ -1,3 +1,5 @@
+import {filesOnly} from "./research.js";
+
 export const eligibilityReasons = {
   mode: ["Unsupported task mode", "Choose a single-worker claim or a winner-take-all bounty."],
   visibility: ["Public evidence required", "Choose public visibility for the brief and submissions, with password protection off, when creating the posting."],
@@ -19,4 +21,25 @@ export type EligibilityCode = keyof typeof eligibilityReasons;
 // Advisory only. A brief may mention an image without requiring an image submission.
 export function mentionsMedia(text: string) {
   return /\b(?:png|jpe?g|gif|webp|svg|mp4|mov|mp3|wav|blender|blend|glb|gltf|stl|zip|pdf|screenshots?|illustrations?|images?|animations?|videos?|audio|logos?|wordmarks?|brand marks?|vector artwork)\b/i.test(text);
+}
+
+// Advisory only. Multiple items can share a page, and the buyer can allow a
+// consolidated record. Never use a count inferred from prose to deny a task.
+export function mayNeedMoreReads(brief: string) {
+  if (filesOnly(brief) || /^\s*(?:Web|Faucet) evidence\s*:/im.test(brief)) return false;
+  if (new Set(brief.match(/https:\/\/[^\s]+/gi)).size > 6) return true;
+  const text = brief.toLowerCase().replace(/\s+/g," ");
+  for (const count of text.matchAll(/\b(?:[7-9]|[1-9]\d+|seven|eight|nine|ten|eleven|twelve)\b/g)) {
+    const start = count.index + count[0].length;
+    const tail = text.slice(start, start + 130);
+    if (/^ (?:(?:distinct|different|working|verifiable|primary|official|public|https) ){0,5}(?:sources|pages|links|urls|references)\b/.test(tail))
+      return true;
+    // “10 entries in the list, each with a working official link” and
+    // “seven grants. Cite one source per grant” both require checking coverage.
+    if (/^(?:19|20)\d\d$/.test(count[0]) || !/^ [a-z]/.test(tail) ||
+        /^ (?:words?|characters?|minutes?|hours?|days?|years?)\b/.test(tail)) continue;
+    if (/\b(?:each|every)\b[^.!?]{0,50}\b(?:links?|urls?|sources?|references?|citations?)\b/.test(tail) ||
+        /\b(?:links?|urls?|sources?|references?|citations?) (?:per|for (?:each|every))\b/.test(tail)) return true;
+  }
+  return false;
 }

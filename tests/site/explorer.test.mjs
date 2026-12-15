@@ -137,11 +137,37 @@ it.each(["tempo-mainnet","tempo-testnet"])("avoids recommending a visual assignm
     expect(text).not.toMatch(/Select Internet Court|Choose Internet Court|Eligible posting terms/);
   }
   draft.delete("project");
+  draft.set("brief","At least 10 entries in the main fully funded list, each with a working official link.");
+  events.input();
+  const research=await submit();
+  expect(research).toContain("Check the evidence before funding");
+  expect(research).toContain("at most six pages");
+  expect(research).not.toMatch(/Select Internet Court|Choose Internet Court|Eligible posting terms/);
   draft.set("brief","Write a two-paragraph summary in English.");
   events.input();
   const updated=await submit();
   expect(updated).toContain("Select Internet Court");
   expect(updated).not.toContain("cannot inspect images");
+});
+
+it("flags a long list with a link per entry before delivery without disqualifying anyone",async()=>{
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:"0x"+"1".repeat(64),brief:"At least 10 entries in the main fully funded list, each with a working official link.",phase:"tracked",
+    rewardUnits:"1000000",updatedAt:"2026-12-15T20:30:00Z",rulings:[{milestone:"prize",rubric:"Brief",priceUnits:"1000000"}]};
+  const filesOnly={...row,id:"0x"+"2".repeat(64),brief:row.brief+"\nWeb evidence: none"};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:""});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async url=>({ok:url==="/completed.json",json:async()=>({version:1,evaluations:[],inProgress:[row,filesOnly]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("2 records"));
+  const cards=roots.get("#records").querySelectorAll("article");
+  const card=id=>JSON.stringify(cards.find(c=>c.dataset.key.endsWith(id)));
+  expect(card(row.id)).toContain("six pages");
+  expect(card(row.id)).toContain("Awaiting close of entries");
+  expect(card(row.id)).not.toContain("Outside service terms");
+  expect(card(filesOnly.id)).not.toContain("six pages");
 });
 
 it("opens the faucet guide and checks a bounty on the payment network the buyer followed",async()=>{
