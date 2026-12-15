@@ -51,6 +51,45 @@ describe("the terms on a public posting", () => {
   });
 });
 describe("finalized assignment pickup",()=>{
+  it("recovers omitted logs behind a saved cursor without bypassing checks or resetting retries",async()=>{
+    const db=new Journal(":memory:");
+    const wallet=fixtureAddress("1"),buyer=fixtureAddress("2");
+    const missed=digest("missed"),delayed=digest("delayed"),privateId=digest("private"),done=digest("done");
+    let head=53900857n,now=0;
+    const io={
+      finalizedHeight:async()=>head,now:()=>now,
+      assignedTasks:vi.fn(async (_wallet,from,to)=>from===to?[]:[missed,missed,privateId,done,...(now?[delayed]:[])]),
+      state:vi.fn(async id=>({task:{id,requester:buyer,mode:claimMode,status:7,reward:post.reward,feeBps:0,stakeAmount:0n,stakeRequired:false},
+        config:{evaluator:wallet,evaluatorStake:0n,evaluatorFeeBps:0},verdict:{issued:id===done},transformingHook:false}) as MarketState),
+      taskDetail:vi.fn(async id=>({requester:buyer,evaluator:wallet,taskVisibility:id===privateId?"private":"public",
+        submissionVisibility:"public",mode:"claim",description:post.description,projectId:null,platformFeeBps:0}) as Awaited<ReturnType<typeof taskDetail>>)};
+    try {
+      const scanner=new Assignments(db,wallet,io);
+      db.db.prepare("INSERT INTO assignment_scans VALUES(?,?,?)").run(wallet,0,head+1n);
+      const cursor=()=>db.db.prepare("SELECT first_block,next_block FROM assignment_scans WHERE wallet=?").get(wallet);
+      const queue=()=>db.db.prepare("SELECT task,retry_at FROM assignment_queue WHERE wallet=?").all(wallet);
+      await scanner.tick();
+      expect(io.assignedTasks.mock.calls).toEqual([[wallet,53850858n,head]]);
+      expect(db.list().map(j=>j.id)).toEqual([missed]);
+      expect(cursor()).toEqual({first_block:0,next_block:Number(head+1n)});
+      expect(queue()).toEqual([{task:privateId,retry_at:3600000}]);
+      now=10000; head++;
+      await scanner.tick(); // A normal forward read returned no events.
+      expect(io.assignedTasks.mock.calls.slice(1)).toEqual([[wallet,head,head]]);
+      expect(db.get(delayed)).toBeUndefined();
+      now=300000;
+      io.assignedTasks.mockRejectedValueOnce(new Error("recheck unavailable"));
+      await scanner.tick();
+      expect(cursor()).toEqual({first_block:0,next_block:Number(head+1n)});
+      now+=300000; head++;
+      await scanner.tick();
+      expect(db.list().map(j=>j.id).sort()).toEqual([missed,delayed].sort());
+      expect(cursor()).toEqual({first_block:0,next_block:Number(head+1n)});
+      expect(queue()).toEqual([{task:privateId,retry_at:3600000}]);
+      expect(io.taskDetail.mock.calls.flat()).toEqual([missed,privateId,delayed]);
+      expect(io.state.mock.calls.flat().filter(id=>id===missed)).toHaveLength(1);
+    } finally {db.close();}
+  });
   it("picks up a new buyer before delivery, retries one missing brief independently, backfills, and resumes without duplicates",async()=>{
     const dir=mkdtempSync(join(tmpdir(),"court-auto-"));
     const db=new Journal(join(dir,"journal"));
@@ -74,11 +113,11 @@ describe("finalized assignment pickup",()=>{
       head+=1n;now=31000;
       await new Assignments(db,wallet,io).tick();
       expect(db.list().map(j=>j.id).sort()).toEqual([id,pending].sort());
-      expect(io.assignedTasks.mock.calls.slice(-2)).toEqual([[wallet,250001n,250001n],[wallet,0n,50000n]]);
+      expect(io.assignedTasks.mock.calls.slice(-3)).toEqual([[wallet,250001n,250001n],[wallet,0n,50000n],[wallet,200002n,250001n]]);
       head+=1n;io.assignedTasks.mockRejectedValueOnce(new Error("temporary read error"));
       await new Assignments(db,wallet,io).tick();
       await new Assignments(db,wallet,io).tick();
-      expect(io.assignedTasks.mock.calls.slice(-2)).toEqual([[wallet,250002n,250002n],[wallet,250002n,250002n]]);
+      expect(io.assignedTasks.mock.calls.slice(-3)).toEqual([[wallet,250002n,250002n],[wallet,250002n,250002n],[wallet,200003n,250002n]]);
       expect(db.list()).toHaveLength(2);
     } finally {db.close();rmSync(dir,{recursive:true,force:true});}
   });

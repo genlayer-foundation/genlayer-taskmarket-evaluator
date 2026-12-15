@@ -8,12 +8,16 @@ import type {Journal} from "./store.js";
 import {assignedTasks, finalizedHeight, state} from "./tempo.js";
 
 const blockRange = 100_000n;
+const recheckBlocks = 50_000n;
+const recheckIntervalMs = 5 * 60_000;
 const ports = {assignedTasks, finalizedHeight, state, taskDetail, now:Date.now};
 
 // Only this subtype can enter the public projection after independent visibility and identity checks.
 class PublicPostingIssue extends UnsupportedPosting {}
 
 export class Assignments {
+  private nextRecheckAt = 0;
+
   constructor(private journal: Journal, private wallet: Address, private io = ports) {
     journal.db.exec(`
       CREATE TABLE IF NOT EXISTS assignment_scans (wallet TEXT PRIMARY KEY, first_block INTEGER NOT NULL, next_block INTEGER NOT NULL);
@@ -34,15 +38,19 @@ export class Assignments {
     } catch (error) { db.exec("ROLLBACK"); throw error; }
   }
 
-  private async range(from: bigint, to: bigint, historical: boolean) {
+  private async range(from: bigint, to: bigint, direction: "forward" | "backfill" | "recheck") {
     const ids = await this.io.assignedTasks(this.wallet,from,to);
     const db = this.journal.db;
     db.exec("BEGIN IMMEDIATE");
     try {
-      const queue = db.prepare("INSERT OR IGNORE INTO assignment_queue(wallet,task) VALUES(?,?)");
-      for (const id of ids) queue.run(this.wallet,hash.parse(id));
-      if (historical) db.prepare("UPDATE assignment_scans SET first_block=? WHERE wallet=?").run(from,this.wallet);
-      else db.prepare(`INSERT INTO assignment_scans VALUES(?,?,?)
+      const queue = db.prepare(`INSERT OR IGNORE INTO assignment_queue(wallet,task)
+        SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE id=?)`);
+      for (const id of ids) {
+        const task = hash.parse(id);
+        queue.run(this.wallet,task,task);
+      }
+      if (direction === "backfill") db.prepare("UPDATE assignment_scans SET first_block=? WHERE wallet=?").run(from,this.wallet);
+      if (direction === "forward") db.prepare(`INSERT INTO assignment_scans VALUES(?,?,?)
         ON CONFLICT(wallet) DO UPDATE SET next_block=excluded.next_block`).run(this.wallet,from,to+1n);
       db.exec("COMMIT");
     } catch (error) {db.exec("ROLLBACK"); throw error;}
@@ -54,9 +62,17 @@ export class Assignments {
     // Start at the head so a new posting never waits for the first historical sweep.
     const nearHead = head >= blockRange ? head-blockRange+1n : 0n;
     const next = saved ? BigInt(saved.next_block as number) : nearHead;
-    if (next <= head) await this.range(next, next+blockRange-1n < head ? next+blockRange-1n : head,false);
+    if (next <= head) await this.range(next, next+blockRange-1n < head ? next+blockRange-1n : head,"forward");
     const first = saved ? BigInt(saved.first_block as number) : nearHead;
-    if (first > 0n) await this.range(first > blockRange ? first-blockRange : 0n,first-1n,true);
+    if (first > 0n) await this.range(first > blockRange ? first-blockRange : 0n,first-1n,"backfill");
+
+    // A successful log read can omit a recent assignment. Revisit the finalized
+    // tail at startup and periodically, without moving either cursor or touching retries.
+    const now = this.io.now();
+    if (saved && next <= head+1n && next+blockRange > head && now >= this.nextRecheckAt) {
+      this.nextRecheckAt = now + recheckIntervalMs;
+      await this.range(head >= recheckBlocks ? head-recheckBlocks+1n : 0n,head,"recheck");
+    }
   }
 
   private async enroll(id: Hash) {
