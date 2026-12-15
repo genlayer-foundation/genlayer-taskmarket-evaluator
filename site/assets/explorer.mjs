@@ -1,7 +1,7 @@
 import {settledBounty} from "./settled-bounty.mjs";
 import * as guidance from "./eligibility-reasons.mjs";
 import {renderSettlement} from "./settlement.mjs";
-import {deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {claimFileIssue, deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 
 const {eligibilityReasons} = guidance;
 const form = document.querySelector("#filters");
@@ -106,6 +106,9 @@ function milestones(row, snapshot) {
     waiting = row.mode === "bounty" ? "Awaiting close of entries" :
       observed.submissionClosedAt ? "No submission received" : "Awaiting submission";
   } else if (observed.phase === "window_closed") waiting = "Evaluator deadline passed";
+  else if (snapshot?.phase === "review" && !snapshot.bounty && row.mode !== "bounty" &&
+      row.rulings.every(r => !r.tx && !r.result) && claimFileIssue(snapshot.milestones))
+    waiting = snapshot.milestones[0].status;
   return row.rulings.map(r => {
     const base = {milestone: r.milestone, tx: r.tx, evmTx: r.evmTx, bradburyPhase: r.bradburyPhase,
       status: row.settledBy === "taskmarket" ? "No verified jury decision" : r.tx ? "Pending" : waiting};
@@ -130,7 +133,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   let category = inProgress ? "Case in progress" : "Final jury decision";
   if (!inProgress && ms.length && ms.every(m => m.entryIssue)) category = "Bounty eligibility decision";
   if (buyerAction) category = "Escrow pending";
-  if (stage === "no_verdict") category = "Jury review complete";
+  if (stage === "no_verdict") category = claimFileIssue(ms) ? "Outside file limits" : "Jury review complete";
   if (row.settledBy === "taskmarket") category = row.settlementKind === "refund" ?
     "Buyer refunded on Taskmarket" : "Worker paid on Taskmarket";
   if (["expired", "cancelled", "window_closed"].includes(stage)) category = "Closed without a payment verdict";
@@ -144,7 +147,7 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     const consequence = stage === "entries_open" ?
       "One unsupported attachment makes the whole bounty entry ineligible, even with a written explanation." :
       "An unsupported attachment can prevent the jury from evaluating the submission.";
-    card.append(element("p", "The jury cannot inspect images, audio, video or binary attachments. " + consequence, "file-notice"));
+    card.append(element("p", "Submit up to 48 KiB of supported UTF-8 text. The jury cannot inspect images, PDFs, audio, video or other binary attachments. " + consequence, "file-notice"));
   } else if (stage === "enrolled" || stage === "submitted" || stage === "entries_open") {
     card.append(element("p", "Follow the live jury record for the decision, reasons and appeal deadline. Taskmarket email alerts are optional."));
   }
@@ -175,9 +178,9 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   const items = element("ol");
   row.rulings.forEach((r, i) => {
     const m = ms[i], item = element("li");
-    item.append(element("h3", r.milestone + " · " + milestoneLabel(m)), element("p", r.rubric),
-      element("p", m.entryIssue || evidenceLabel(m.webDomains ?? r.webDomains, row.brief)),
-      element("p", (row.mode === "bounty" ? "Contest prize " : "Agreed price ") + money(r.priceUnits, network.token)));
+    item.append(element("h3", r.milestone + " · " + milestoneLabel(m)), element("p", r.rubric));
+    if (!claimFileIssue([m])) item.append(element("p", m.entryIssue || evidenceLabel(m.webDomains ?? r.webDomains, row.brief)));
+    item.append(element("p", (row.mode === "bounty" ? "Contest prize " : "Agreed price ") + money(r.priceUnits, network.token)));
     if (ms.length > 1)
       for (const receipt of rulingLinks(m)) item.append(link(receipt.label, receipt.url));
     if (transaction.test(r.entryTx)) {

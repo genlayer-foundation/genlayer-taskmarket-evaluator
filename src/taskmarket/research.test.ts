@@ -71,6 +71,7 @@ describe("automatic evidence enrollment",()=>{
 describe("evidence limits before funding",()=>{
   it.each([
     ["Supply a JPEG illustration.", "cannot inspect images"],
+    ["Write an operator checklist in Markdown or PDF.", "PDFs"],
     ["Design a logo system and a standalone brand mark.", "cannot inspect images"],
     ["Deliver the vector artwork as SVG exports.", "cannot inspect images"],
     ["Run the tests and include the revision.", "cannot sign in or run programs"],

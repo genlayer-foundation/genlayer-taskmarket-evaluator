@@ -6,6 +6,17 @@ const milestone = verdict => ({ status:"Finalized", result:{verdict} });
 const mixed = [milestone("approve"), milestone("reject")];
 
 describe("case and explorer verdicts", () => {
+  it("distinguishes a file hold from a jury result, generic review or settlement", () => {
+    for (const status of ["Invalid UTF-8 submission","Submission exceeds 48 KiB","Unsupported submission format"]) {
+      const claim={phase:"review",milestones:[{status}]};
+      expect(juryStage("review",claim.milestones)).toBe("no_verdict");
+      expect(deliveryNote(claim)).toContain("No jury");
+      expect(deliveryNote({...claim,settlement:{}})).toBeUndefined();
+      expect(deliveryNote({...claim,bounty:{}})).toBeUndefined();
+      expect(juryStage("review",[{status,tx:"issued"}])).toBe("paused");
+    }
+    expect(juryStage("review",[{status:"No submission evaluated"}])).toBe("paused");
+  });
   it("explains an exhausted replacement on claims and bounties without suggesting a payment or another jury", () => {
     const closed={status:"Finalized",tx:"replacement",originalJury:"prior",rounds:[{result:2}]};
     const claim={phase:"review",milestones:[closed]};

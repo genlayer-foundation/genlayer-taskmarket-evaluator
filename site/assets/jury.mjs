@@ -89,8 +89,24 @@ function exhaustedJury(milestones) {
       !m.result && m.score == null && !m.juryStale && !m.refreshPending && m.rounds?.length);
 }
 
+const fileIssues = new Map([
+  ["Submission exceeds 48 KiB", "The submitted files exceed the 48 KiB limit."],
+  ["Unsupported submission format", "The submission includes an unsupported file type."],
+  ["Invalid UTF-8 submission", "The submitted files contain invalid UTF-8 text."],
+]);
+
+export function claimFileIssue(milestones) {
+  const status = milestones?.[0]?.status;
+  if (fileIssues.has(status) && milestones.every(m => m.status === status && !m.tx && !m.entryTx && !m.result))
+    return fileIssues.get(status);
+}
+
 export function deliveryNote(record) {
   if (!record || record.settlement || record.marketAppeal || record.nativeDispute) return;
+  if (record.phase === "review" && !record.bounty && !record.evaluatorVerdict) {
+    const issue = claimFileIssue(record.milestones);
+    if (issue) return issue + " No jury started. Internet Court reviews UTF-8 text such as Markdown. PDFs and other binary files are unsupported. Check Taskmarket for available actions.";
+  }
   if (record.evaluatorVerdict && Object.hasOwn(delivery, record.phase))
     return delivery[record.phase] + " Payment is unconfirmed.";
   if (record.phase === "review" && !record.evaluatorVerdict && !record.bounty?.verdict && !record.bounty?.winner &&
@@ -108,7 +124,7 @@ export function juryStage(phase, milestones, submissionClosedAt) {
   if (milestones.some(m => m.status?.startsWith("Appeal "))) return "appeal";
   if (milestones.some(m => m.status === "Accepted" && m.decision)) return "provisional";
   if (phase === "expired" || phase === "cancelled") return phase;
-  if (phase === "review" && exhaustedJury(milestones)) return "no_verdict";
+  if (phase === "review" && (claimFileIssue(milestones) || exhaustedJury(milestones))) return "no_verdict";
   if (phase === "review" || phase === "disputed") return "paused";
   if (phase === "tracked" && !milestones.some(m => m.tx)) return "enrolled";
   if (milestones.length && milestones.every(m => m.status === "Finalized" || m.entryIssue)) return "finalizing";

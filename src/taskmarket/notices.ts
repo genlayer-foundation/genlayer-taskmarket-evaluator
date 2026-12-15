@@ -25,6 +25,21 @@ function participants(job: Job) {
   return [...new Set([job.evidence!.requester, ...(job.bountyEntries ?? [job.evidence!]).map(e => e.worker)])];
 }
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+function beforeJuryStatus(job: Job) {
+  const bounty = job.agreement.mode === "bounty";
+  if (job.phase === "tracked")
+    return job.submissionClosedAt ? "No submission received" : bounty ? "Awaiting close of entries" : "Awaiting submission";
+  if (job.phase === "window_closed" || job.message === "Evaluation deadline passed") return "Evaluator deadline passed";
+  // Only expose known collection failures. Journal messages can contain private details.
+  if (!bounty && job.phase === "review" && !job.judgments.length && !job.decision && !job.settlement) {
+    switch (job.message) {
+      case "Submission exceeds text budget": return "Submission exceeds 48 KiB";
+      case "Unsupported submission media type": return "Unsupported submission format";
+      case "Submission contains invalid UTF-8": return "Invalid UTF-8 submission";
+    }
+  }
+  return "No submission evaluated";
+}
 function needsHistory(m: CaseMilestone) {
   return m.bradburyPhase === 3 && m.status === "Finalized" &&
     (!m.rounds?.length || m.juryStale || m.refreshPending);
@@ -262,7 +277,7 @@ export class CaseNotices {
         evidenceLimited:evidenceLimited ? true as const : undefined };
     })) : job.agreement.milestones.map(m => ({
       milestone: m.id, webDomains: faucetDomains ?? m.webDomains,
-      status: submissionClosedAt ? "No submission received" : job.phase === "window_closed" || job.message === "Evaluation deadline passed" ? "Evaluator deadline passed" : job.phase !== "tracked" ? "No submission evaluated" : job.agreement.mode === "bounty" ? "Awaiting close of entries" : "Awaiting submission",
+      status: beforeJuryStatus(job),
     }));
     const record: LiveCase = { id: job.id, network: settlementNetwork, phase: publicCasePhase(job), submissionClosedAt, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,

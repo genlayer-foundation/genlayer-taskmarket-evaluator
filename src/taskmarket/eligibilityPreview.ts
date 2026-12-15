@@ -9,7 +9,7 @@ import {mentionsMedia} from "./eligibilityReason.js";
 function evidenceNotes(text:string, automatic:boolean) {
   const notes:string[]=[];
   if (mentionsMedia(text))
-    notes.push("The jury cannot inspect images, audio, video or binary attachments. If payment depends on those files, choose an evaluator who can review them.");
+    notes.push("The jury cannot inspect images, PDFs, audio, video or other binary attachments. For a written deliverable, require Markdown or plain text up to 48 KiB total. If payment depends on binary files, choose an evaluator who can review them.");
   if (/\b(?:execute|run the tests?|playtest|sign in|log in|private repo(?:sitory)?|benchmark|reproduce|install)\b/i.test(text))
     notes.push("The judges cannot sign in or run programs. Require public test results that identify the exact version, author and date.");
   if (automatic && /\b(?:dashboards?|leaderboards?|genlayer (?:points|portal)|portal\.genlayer\.foundation|(?:points|rewards?) portal)\b/i.test(text))

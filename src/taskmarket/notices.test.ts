@@ -166,6 +166,31 @@ describe("participant appeal notices", () => {
       expect(io.publish.mock.lastCall![0].milestones[0]).toMatchObject({originalJury:replaces.tx, tx:job.judgments[0].tx});
     } finally {db.close(); rmSync(dir,{recursive:true,force:true});}
   });
+  it.each([
+    ["Submission exceeds text budget", "Submission exceeds 48 KiB"],
+    ["Unsupported submission media type", "Unsupported submission format"],
+    ["Submission contains invalid UTF-8", "Invalid UTF-8 submission"],
+    ["Submission exceeds text budget: private context", "No submission evaluated"],
+  ])("publishes only a fixed claim file status on a pre-jury hold for %s", async (message,status) => {
+    const db = new Journal(":memory:");
+    try {
+      const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.phase = "review"; job.message = message;
+      delete job.settlement; delete job.decision; delete job.evidence;
+      job.judgments = [];
+      const io = {base:"https://court.example",now:Date.now,publish:vi.fn(async (_record:LiveCase) => {}),
+        send:vi.fn(),id:vi.fn(),reasons:vi.fn(),observe:vi.fn()};
+      const notices = new CaseNotices(db,io);
+      db.db.prepare("INSERT INTO live_cases VALUES(?,?)").run(job.id,JSON.stringify({phase:"review",milestones:[]}));
+      await notices.update(job); await notices.update(job); await notices.drain();
+      expect(io.publish).toHaveBeenCalledTimes(1);
+      const record = io.publish.mock.calls[0][0];
+      expect(record.milestones[0].status).toBe(status);
+      expect(JSON.stringify(record)).not.toContain("private context");
+      expect(io.observe).not.toHaveBeenCalled();
+      expect(io.send).not.toHaveBeenCalled();
+    } finally {db.close();}
+  });
   it("updates a cached held claim once when its verified evaluation window closed", async () => {
     const dir = mkdtempSync(join(tmpdir(),"court-closed-claim-")), db = new Journal(join(dir,"state"));
     try {

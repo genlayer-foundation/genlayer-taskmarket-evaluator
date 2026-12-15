@@ -10,6 +10,26 @@ function element(tag) {
 }
 afterEach(()=>{ vi.unstubAllGlobals(); vi.resetModules(); });
 
+it("shows a verified claim file limit before any jury and links to the escrow",async()=>{
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",
+    id:"0x"+"1".repeat(64),brief:"Deliver Markdown or PDF",phase:"review",rewardUnits:"1000000",updatedAt:"2026-12-15T10:00:00Z",
+    rulings:[{milestone:"delivery",rubric:"Checklist",priceUnits:"1000000"}]};
+  const live={network:row.network,id:row.id,phase:"review",milestones:[{milestone:"delivery",status:"Submission exceeds 48 KiB"}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:"?verdict=no_verdict"});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async url=>({ok:true,json:async()=>url==="/completed.json" ?
+    {version:1,evaluations:[],inProgress:[row]} : live}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("1 record"));
+  const card=JSON.stringify(roots.get("#records"));
+  expect(card).toContain("48 KiB");
+  expect(card).toContain("Check escrow status");
+  expect(card).toContain("No payment verdict");
+  expect(card).not.toMatch(/Awaiting jury|Jury review complete|Final jury decision|Rejected/);
+});
+
 it("distinguishes a failed jury's placeholder zero from a verified zero on a rejected entry",async()=>{
   const hash=n=>"0x"+n.repeat(64);
   const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",

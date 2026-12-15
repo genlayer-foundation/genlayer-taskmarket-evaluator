@@ -33,6 +33,10 @@ The checker rejects unsupported [task modes](https://docs.taskmarket.dev/concept
 
 New ordinary public claims and single-prize bounties can use up to six read-only HTTPS requests per entry or milestone. The jury can use cited links, public records derived from specific identifiers, and links found on those pages. It can stop early, or request more evidence after a first read. This is a bounded investigation. Provide direct, stable references. If the task requires checking many separate records, provide a consolidated public dataset. The jury cannot log in, send messages, execute submissions, sign transactions, or establish that a search found every possible result.
 
+For submissions, require supported UTF-8 text such as Markdown and keep all files together within 48 KiB. A PDF can prevent a jury from starting even when the buyer accepts that format.
+
+For web evidence, link to the smallest public record that proves the fact. The automatic reader can inspect a contiguous excerpt of a large `.json` dataset between 2 and 20 MB. It looks for identifiers from the task or submission and reads up to 120,000 bytes around a match, or at the start of the file if none match. Each validator checks cited text against its own read. A sample cannot establish that the full dataset lacks a record.
+
 The submitted work and pages are untrusted evidence. Only the posted requirements define success. Missing required worker proof can fail a task. A network outage or incomplete view alone cannot establish failure. If the jury cannot establish a decisive fact it records the limitation and leaves the entry unscored. Existing replacement, appeal and ranking rules still apply. In particular a missing score never silently becomes zero.
 
 Use `Web evidence: none` for files only. A `Web evidence:` list of hostnames keeps the explicit one-to-three-page reader. Structured agreements and existing enrollments keep their own rules. A new task mode or payment split requires separate settlement support.

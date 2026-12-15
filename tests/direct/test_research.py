@@ -83,6 +83,65 @@ def test_five_sources_needed_for_an_approval(direct_vm,direct_deploy):
     assert not direct_vm.run_validator(leader_result=proposal)
 
 
+def test_read_plan_accounts_for_the_five_source_minimum(direct_vm,direct_deploy):
+    urls = [DOC + str(i) for i in range(5)]
+    for i, url in enumerate(urls):
+        direct_vm.mock_web(url, {"status":200, "body":"Published record " + str(i)})
+    direct_vm.mock_llm('"remaining_batches": 2',model_reply({"read":[1,2]}))
+    direct_vm.mock_llm('"remaining_batches": 1',model_reply({"read":[3,4,5]}))
+    direct_vm.mock_llm('"minimum_pages_for_pass": 5',model_reply(response(["P"+str(i)+".1" for i in range(1,6)])))
+    contract=deploy(direct_deploy,"Cite at least five public URLs.","\n".join(urls))
+    assert contract.get_web_evidence()["reads"] == [urls[:2],urls[2:]]
+    assert contract.get_result()["verdict"]=="approve"
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert direct_vm.run_validator()
+
+
+def test_cannot_cite_empty_error_as_evidence(direct_vm,direct_deploy):
+    direct_vm.mock_web(DOC, {"status":503, "body":"Not accessible"})
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[1]}))
+    direct_vm.mock_llm("No readable excerpt for P1.1",model_reply(response([], "unavailable")))
+    direct_vm.mock_llm('"remaining_reads": 5',model_reply(response(["P1.1"], "defect")))
+    contract=deploy(direct_deploy,"Verify the result using the official site.",DOC)
+    assert contract.get_result()["verdict"]=="error"
+    assert contract.get_web_evidence()["citations"]=={}
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert direct_vm.run_validator()
+
+
+def test_exhausted_research_reports_a_fixed_stage_without_model_text(direct_vm,direct_deploy):
+    direct_vm.mock_web(DOC, {"status":503, "body":"inaccessible"})
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[1]}))
+    direct_vm.mock_llm("Choose your next step",model_reply(response(["P1.1"],"defect","untrusted text")))
+    with pytest.raises(Exception,match="bounded research and repair .*citations") as error:
+        deploy(direct_deploy,"Verify the result.",DOC)
+    assert "untrusted text" not in str(error.value)
+
+
+def test_large_json_uses_a_contiguous_reproducible_excerpt(direct_vm,direct_deploy):
+    url="https://example.org/ledger.json"
+    marker="proof_8141_retry"
+    def page(value):
+        direct_vm.mock_web(url, {"status":200, "body":json.dumps({"padding":"x"*1500000,
+            "id":marker,"record":value,"tail":"y"*750000})})
+    page("credited")
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[1]}))
+    direct_vm.mock_llm('"partial": true',model_reply(response(["P1.7"])))
+    contract=deploy(direct_deploy,"Check the credited record.",marker+" "+url)
+    evidence=contract.get_web_evidence()
+    span=evidence["citations"]["P1.7"][1]
+    assert marker in span and "credited" in span and len(span)<=400
+    assert evidence["failed"]==[]
+    direct_vm.clear_mocks()
+    page("credited")
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert direct_vm.run_validator()
+    direct_vm.clear_mocks()
+    page("pending")
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert not direct_vm.run_validator()
+
+
 def test_pull_request_and_credit_are_separate_checks(direct_vm,direct_deploy):
     pr="https://github.com/example/proofs/pull/42"
     api="https://api.github.com/repos/example/proofs/"

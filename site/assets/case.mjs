@@ -1,5 +1,5 @@
 import {renderSettlement} from "./settlement.mjs";
-import {deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {claimFileIssue, deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
 const query = new URLSearchParams(location.search);
@@ -34,7 +34,7 @@ function render(data) {
   const note = deliveryNote(data);
   if (note) list.append(el("p", note));
   if (stage === "entries_open" || stage === "enrolled") {
-    const limits = el("p", "The jury reads up to 48 KiB of public UTF-8 text or supported source code per submission. It cannot inspect images, audio, video or binary attachments." +
+    const limits = el("p", "The jury reads up to 48 KiB of public UTF-8 text or supported source code per submission. It cannot inspect images, PDFs, audio, video or other binary attachments." +
       (stage === "entries_open" ? " One unsupported file makes the whole entry ineligible. Check Taskmarket for the submission deadline." : ""));
     limits.className = "file-notice";
     list.append(limits);
@@ -48,7 +48,8 @@ function render(data) {
     list.append(el("p","Internet Court issued no payment verdict. Check the task on Taskmarket for the current escrow status and available actions."));
   for (const m of data.milestones) {
     const card = el("article", ""); card.className = "live-milestone";
-    card.append(el("h2",milestoneLabel(m)), el("p",m.milestone), el("p",m.entryIssue || evidenceLabel(m.webDomains)));
+    card.append(el("h2",milestoneLabel(m)), el("p",m.milestone));
+    if (!claimFileIssue([m])) card.append(el("p",m.entryIssue || evidenceLabel(m.webDomains)));
     if (validId(m.originalJury)) {
       const replacement = m.status === "Awaiting replacement jury" ? "A replacement jury is pending."
         : m.status === "Finalized" ? "The replacement jury has finished its review."

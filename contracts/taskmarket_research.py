@@ -178,13 +178,37 @@ def clean_page(raw):
     return " ".join(text.split())
 
 
-def read_page(url):
+def json_window(url, body, hints):
+    # Search the already received bytes. Decode one contiguous window only,
+    # without splicing unrelated records or parsing an entire large ledger.
+    if (len(body)>20_000_000 or not url.split("?")[0].endswith(".json")
+            or body[:128].lstrip()[:1] not in (b"{",b"[")):
+        return "", [], "page too large"
+    keys = [h for h in hints if 8<=len(h)<=96 and re.search(r"[a-z]",h) and re.search(r"\d",h)]
+    start = 0
+    for key in sorted(keys,key=len,reverse=True)[:3]:
+        pos = body.find(key.encode("utf-8"))
+        if pos>=0:
+            start = max(0,pos-60_000)
+            break
+    end = min(len(body),start+120_000)
+    while start<end and 128<=body[start]<192:
+        start += 1
+    while start<end<len(body) and 128<=body[end]<192:
+        end -= 1
+    sample = body[start:end].decode("utf-8")
+    if not sample.strip() or "\x00" in sample:
+        return "", [], "unsupported format"
+    return sample, [], ""
+
+
+def read_page(url, hints):
     try:
         response = gl.nondet.web.get(url)
         if response.status != 200 or not response.body:
             return "", [], "HTTP " + str(response.status)
         if len(response.body) > 2_000_000:
-            return "", [], "page too large"
+            return json_window(url,response.body,hints)
         raw = response.body.decode("utf-8")
         if "\x00" in raw:
             return "", [], "unsupported format"
@@ -257,8 +281,8 @@ def fetch_batch(ids, catalog, pages, hints):
         url = catalog[number-1]
         if url in pages:
             raise ValueError("Already read")
-        text, links, error = read_page(url)
-        pages[url] = {"text":text, "error":error, "passages":passages(text,hints)}
+        text, links, error = read_page(url,hints)
+        pages[url] = {"text":text, "error":error, "passages":[] if error else passages(text,hints)}
         for link in sorted(links, key=lambda x: sum(term in x.lower() for term in hints), reverse=True)[:12]:
             add_source(catalog, link)
 
@@ -277,7 +301,7 @@ def cite_index(pages):
 
 
 def page_context(pages):
-    return {"read":[{"url":url,"error":page["error"]} for url,page in pages.items()],
+    return {"read":[{"url":url,"error":page["error"],"partial":len(page["text"])>2920} for url,page in pages.items()],
             "partial_public_excerpts":cite_index(pages)}
 
 
@@ -409,7 +433,9 @@ def decide(evidence, seeds, hints, floor, must_read, merge):
         fetch_batch(list(range(1,len(seeds)+1)),catalog,pages,hints)
     feedback = ""
     for attempt in range(4):
-        remaining = MAX_READS - len(pages) if len(batches) < 2 else 0
+        # Always reserve a turn to decide after the last read.
+        batches_left = min(2-len(batches),3-attempt)
+        remaining = MAX_READS - len(pages) if batches_left else 0
         options = {str(i):u for i,u in enumerate(catalog,1) if u not in pages} if remaining else {}
         instructions = """Choose your next step. Return one JSON object. If a public fact needs checking, request
 a batch of source numbers as {"read":[1,2]}. Use only relevant allowed sources. Prefer authoritative records.
@@ -422,13 +448,19 @@ To decide return {"status":"pass" or "defect" or "unavailable","score":0..100,"c
 Use the actual IDs from partial_public_excerpts. Give a check per relied-on public fact, including each
 separate payment condition. Before marking a defect, name the exact unmet buyer requirement in your reason
 and check whether the evidence you found actually satisfies it. For file-only decisions checks is [].
-Use score 0 for unavailable.
+Plan batches to cover minimum_pages_for_pass distinct readable pages. Cite each with its own excerpt ID.
+If remaining_reads is zero, decide now. A missing match in a partial page cannot prove absence.
+Never cite a failed read. If essential evidence remains inaccessible, use unavailable with score 0.
+Keep reason within 1200 characters, each fact within 300, and cite at most 18 excerpts.
 """
-        context = {"remaining_reads":remaining, "source_numbers":options, **page_context(pages)}
+        context = {"remaining_reads":remaining, "remaining_batches":batches_left if remaining else 0,
+            "minimum_pages_for_pass":max(floor,int(must_read)), "source_numbers":options, **page_context(pages)}
         prompt = STANDARD + instructions + evidence + "\n" + json.dumps(context, ensure_ascii=False) + feedback
+        stage = "model reply"
         try:
             raw = unpack(gl.nondet.exec_prompt(prompt, response_format="json"))
             if "read" in raw:
+                stage = "read plan"
                 ids = raw["read"]
                 if not isinstance(ids,list) or not ids or len(ids)>remaining or any(
                         type(i) is not int or str(i) not in options for i in ids) or len(set(ids))!=len(ids):
@@ -437,7 +469,9 @@ Use score 0 for unavailable.
                 fetch_batch(ids,catalog,pages,hints)
                 feedback = ""
                 continue
+            stage = "scorecard"
             card = normalize(raw, floor, must_read)
+            stage = "citations"
             if insufficient_attempt(card,pages,batches,catalog):
                 raise ValueError("Select relevant unread source numbers using the read action before declaring an access limitation")
             if merge and card["status"]=="pass":
@@ -448,6 +482,10 @@ Use score 0 for unavailable.
                 if len(card["checks"])>16:
                     raise ValueError("Combine related findings")
             index = cite_index(pages)
+            for check in card["checks"]:
+                for key in check["refs"]:
+                    if key not in index:
+                        raise ValueError("No readable excerpt for " + key + ". Use only IDs listed in partial_public_excerpts.")
             cited = {k:index[k] for c in card["checks"] for k in c["refs"]}
             if index_without_evidence(card,cited,pages,catalog):
                 raise ValueError("Cite the actual document, not just its index")
@@ -457,7 +495,7 @@ Use score 0 for unavailable.
                     "failed":[u for u,p in pages.items() if p["error"]]}
         except Exception as error:
             feedback = "\nRetry the same task. Correct the format or missing support: " + str(error)[:160]
-    raise gl.vm.UserError("No grounded scorecard after bounded research and repair")
+    raise gl.vm.UserError("No grounded scorecard after bounded research and repair (" + stage + ")")
 
 
 def verify(proposal, evidence, seeds, hints, floor, must_read, merge):
