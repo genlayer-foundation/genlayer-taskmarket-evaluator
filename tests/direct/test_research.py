@@ -145,6 +145,42 @@ def test_bad_proposal_repaired_against_same_source(direct_vm,direct_deploy):
     assert contract.get_web_evidence()["reads"]==[[DOC]]
 
 
+@pytest.mark.parametrize("clipboard",["x" * 1400, "Hidden copy > " + "x" * 1400], ids=["long","quoted-angle"])
+def test_long_copy_control_is_not_a_source_or_a_reason_to_disagree(direct_vm,direct_deploy,clipboard):
+    # A GitHub PR can repeat the entire body in the copy button's value.
+    def page(clipboard, visible):
+        body = '<clipboard-copy role="menuitem" value="' + clipboard + '"></clipboard-copy>'
+        direct_vm.mock_web(DOC, {"status":200,"body":body + "<p>" + visible + "</p>"})
+
+    page(clipboard, FACT)
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[1]}))
+    direct_vm.mock_llm('"remaining_reads": 5',model_reply(response(["P1.1"])))
+    contract=deploy(direct_deploy,"Verify the network ID.",DOC)
+    assert contract.get_web_evidence()["citations"]=={"P1.1":[DOC,FACT]}
+    for visible, expected in [(FACT,True),("A different network.",False)]:
+        direct_vm.clear_mocks()
+        page(FACT + "y" * 1500, visible)
+        direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+        assert direct_vm.run_validator() is expected
+
+
+@pytest.mark.parametrize("field,limit",[("reason",1200),("fact",300)])
+def test_repair_names_the_invalid_field_and_limit_after_both_reads(direct_vm,direct_deploy,field,limit):
+    site(direct_vm)
+    direct_vm.mock_llm('"remaining_reads": 6',model_reply({"read":[1]}))
+    direct_vm.mock_llm('"remaining_reads": 5',model_reply({"read":[2]}))
+    invalid=response(["P2.1"])
+    target=invalid if field=="reason" else invalid["checks"][0]
+    target[field]="x" * (limit+1)
+    direct_vm.mock_llm(f"{field} must be 1 to {limit} characters",model_reply(response(["P2.1"])))
+    direct_vm.mock_llm('"remaining_reads": 0',model_reply(invalid))
+    contract=deploy(direct_deploy,"Verify the network ID using the guide.",DOC)
+    assert contract.get_web_evidence()["reads"]==[[DOC],[URL]]
+    assert contract.get_result()["verdict"]=="approve"
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert direct_vm.run_validator()
+
+
 def test_bare_domain_bootstraps_index_before_following_network_page(direct_vm,direct_deploy):
     index="https://docs.genlayer.com/llms.txt"
     direct_vm.mock_web(index,{"status":200,"body":"[Networks]("+URL+")"})

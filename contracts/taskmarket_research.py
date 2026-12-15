@@ -168,7 +168,11 @@ def initial_sources(brief, rubric, files):
 
 def clean_page(raw):
     text = re.sub(r"(?is)<(script|style|noscript|svg|template)\b[^>]*>.*?</\1\s*>", " ", raw)
-    text = re.sub(r"(?s)<!--.*?-->|<[/!a-zA-Z][^>]{0,1000}>", " ", text)
+    # Copy controls can put a whole document in one quoted attribute. Skip
+    # complete tags even when the value exceeds 1,000 characters or contains >.
+    # Stop at a new opening tag so malformed markup cannot consume the next one.
+    quoted_tag = r"""<[a-zA-Z][\w:.-]*\s[^<>"']*(?:(?:"[^"<]*"|'[^'<]*')[^<>"']*)+>"""
+    text = re.sub(r"(?s)<!--.*?-->|" + quoted_tag + r"|<[/!a-zA-Z][^>]{0,1000}>", " ", text)
     for code, char in (("&amp;", "&"), ("&quot;", '"'), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " ")):
         text = text.replace(code, char)
     return " ".join(text.split())
@@ -319,9 +323,9 @@ def integer(value):
     return value
 
 
-def short(value, limit):
+def short(value, field, limit):
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= limit:
-        raise ValueError("Give a nonempty concise explanation")
+        raise ValueError(f"{field} must be 1 to {limit} characters")
     return value.strip()
 
 
@@ -342,10 +346,10 @@ def normalize(raw, floor, required):
         if not isinstance(refs, list) or not 1 <= len(refs) <= MAX_READS or any(
                 not isinstance(k,str) or not re.fullmatch(r"P[1-6]\.[1-8]",k) for k in refs):
             raise ValueError("Use exact public excerpt IDs such as P1.2")
-        clean.append({"fact":short(check["fact"], 300), "refs":refs})
+        clean.append({"fact":short(check["fact"], "fact", 300), "refs":refs})
     if status == "pass" and len({k.split(".")[0] for c in clean for k in c["refs"]}) < max(floor,int(required)):
         raise ValueError("A passing ruling must ground every requested public source in the read excerpts")
-    return {"status":status, "score":score, "confidence":confidence, "reason":short(card["reason"],1200), "checks":clean}
+    return {"status":status, "score":score, "confidence":confidence, "reason":short(card["reason"],"reason",1200), "checks":clean}
 
 
 def proof_required(text):
