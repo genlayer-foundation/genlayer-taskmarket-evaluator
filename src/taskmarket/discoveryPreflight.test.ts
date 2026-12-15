@@ -3,9 +3,12 @@ import {readNetworkInfo, verifyEvaluatorFacets} from "./tempo.js";
 import {chainId, diamond, ousd} from "./model.js";
 
 describe("worker startup network discovery", () => {
-  it.each([32n,33n])("pins both evaluator methods to their chain at revision %s", revision => {
-    const main = "0xA9B325C4BAA21ea9E3f07Ba8F8CB794A99485E59";
-    const test = "0x23d91993e55C66e566b47852AdBDA8088c1AAEEA";
+  const oldMain = "0xA9B325C4BAA21ea9E3f07Ba8F8CB794A99485E59";
+  const oldTest = "0x23d91993e55C66e566b47852AdBDA8088c1AAEEA";
+  const newMain = "0x8b341ad9ee9c006Bf85Ad2A66046Ff809783bFf5";
+  const newTest = "0x3763ae8E6f64EF7d0eD1e181C0EBBf911eaA0B4a";
+  it.each([[32n,oldMain,oldTest],[33n,oldMain,oldTest],[34n,newMain,newTest]] as const)(
+    "pins both evaluator methods to their chain at revision %s", (revision,main,test) => {
     expect(() => verifyEvaluatorFacets(4217,revision,[main,main])).not.toThrow();
     expect(() => verifyEvaluatorFacets(42431,revision,[test,test])).not.toThrow();
     expect(() => verifyEvaluatorFacets(4217,revision,[main,test])).toThrow("contracts");
@@ -14,10 +17,15 @@ describe("worker startup network discovery", () => {
     expect(() => verifyEvaluatorFacets(4217,revision,[main])).toThrow("contracts");
     expect(() => verifyEvaluatorFacets(1,revision,[main,main])).toThrow("contracts");
   });
+  it("rejects evaluator addresses from a different revision of the same chain", () => {
+    expect(() => verifyEvaluatorFacets(4217,34n,[oldMain,oldMain])).toThrow("contracts");
+    expect(() => verifyEvaluatorFacets(42431,34n,[newTest,oldTest])).toThrow("contracts");
+    expect(() => verifyEvaluatorFacets(4217,33n,[newMain,newMain])).toThrow("contracts");
+    expect(() => verifyEvaluatorFacets(42431,32n,[oldTest,newTest])).toThrow("contracts");
+  });
   it("still accepts revision 31 and stops on unreviewed upgrades", () => {
-    const main = "0xA9B325C4BAA21ea9E3f07Ba8F8CB794A99485E59";
-    expect(() => verifyEvaluatorFacets(4217,31n,[main,main])).not.toThrow();
-    expect(() => verifyEvaluatorFacets(4217,34n,[main,main])).toThrow("revision 34");
+    expect(() => verifyEvaluatorFacets(4217,31n,[oldMain,oldMain])).not.toThrow();
+    expect(() => verifyEvaluatorFacets(4217,35n,[newMain,newMain])).toThrow("revision 35");
   });
   it("allows retry only for unavailable discovery and preserves the selected network", async () => {
     const record = {chainId, contractAddress:diamond, tokenAddress:ousd, tokenSymbol:"OUSD", paymentMethod:"mpp-tempo"};

@@ -93,22 +93,27 @@ export async function readNetworkInfo(fetcher: typeof fetch = fetch) {
       .result.data.chains.find((c) => c.chainId === chainId);
   });
 }
-// Revisions 32 and 33 use identical evaluator bytecode and the same two
-// chain-specific deployments for evaluate and finalizeVerdict.
-const evaluatorFacet: Record<number, string> = {
+// Both evaluate and finalizeVerdict must resolve to the reviewed deployment.
+const evaluator32: Record<number, string> = {
   4217: "0xa9b325c4baa21ea9e3f07ba8f8cb794a99485e59",
   42431: "0x23d91993e55c66e566b47852adbda8088c1aaeea",
 };
+const evaluator34: Record<number, string> = {
+  4217: "0x8b341ad9ee9c006bf85ad2a66046ff809783bff5",
+  42431: "0x3763ae8e6f64ef7d0ed1e181c0ebbf911eaa0b4a",
+};
 
 function verifyRevision(revision: bigint) {
-  if (revision !== 31n && revision !== 32n && revision !== 33n)
-    throw new Error("Unsupported Taskmarket contract revision " + revision);
+  if (revision === 34n) return evaluator34;
+  if (revision === 32n || revision === 33n) return evaluator32;
+  if (revision === 31n) return null;
+  throw new Error("Unsupported Taskmarket contract revision " + revision);
 }
 
 export function verifyEvaluatorFacets(network: number, revision: bigint, facets: readonly Address[]) {
-  verifyRevision(revision);
-  if (!evaluatorFacet[network] || facets.length !== 2 || facets.includes(zeroAddress) ||
-      (revision !== 31n && facets.some(f => f.toLowerCase() !== evaluatorFacet[network])))
+  const pins = verifyRevision(revision);
+  if ((network !== 4217 && network !== 42431) || facets.length !== 2 || facets.includes(zeroAddress) ||
+      (pins && facets.some(f => f.toLowerCase() !== pins[network])))
     throw new Error("Unexpected Taskmarket evaluator contracts on chain " + network);
 }
 
