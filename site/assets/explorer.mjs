@@ -116,6 +116,12 @@ function milestones(row, snapshot) {
     if (r.unscored) return {...base, status:"Finalized"};
     if (r.result) return {...base, status: "Finalized", result: {verdict: r.result, reasoning: r.reason}};
     const m = snapshot?.milestones.find(item => item.milestone === r.milestone);
+    // The index has no attachment policy. Only the matching live record
+    // distinguishes a text-only enrollment from a new image-enabled case.
+    if (m && observed.phase === "tracked" && !m.tx && !r.tx) {
+      if (m.status === waiting + " · still images accepted") return {...base, stillImages:true};
+      if (m.status === waiting) return {...base, stillImages:false};
+    }
     if (!m || !transaction.test(m.tx) || (r.tx && m.tx !== r.tx)) return base;
     return m;
   });
@@ -150,8 +156,10 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     const consequence = stage === "entries_open" ?
       "One unsupported attachment makes the whole bounty entry ineligible, even with a written explanation." :
       "An unsupported attachment can prevent the jury from evaluating the submission.";
-    card.append(element("p", "Check the live case for still image support. Older cases keep their original rules. " +
-      guidance.stillImageGuide + " " + consequence, "file-notice"));
+    const formats = ms.every(m => m.stillImages === true) ? guidance.stillImageGuide :
+      ms.every(m => m.stillImages === false) ? "This case uses text-only rules. Its jury cannot inspect images or other binary attachments." :
+      "Check the live case for supported file types before submitting.";
+    card.append(element("p", formats + " " + consequence, "file-notice"));
   }
   if (manySources) {
     card.append(element("p", "Automatic research covers at most six pages per entry or milestone. Include every reference the buyer requires. Where the brief allows, cite a page that supports several items.", "file-notice"));

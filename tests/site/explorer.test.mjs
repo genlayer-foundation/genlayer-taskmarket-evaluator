@@ -99,24 +99,37 @@ it("handles the shared web and faucet notice without assuming a buyer declared w
   expect(read.mock.calls[0][0]).toBe("/completed.json");
 });
 
-it("warns about a logo brief before entries close without marking a task or entry ineligible",async()=>{
+it("only recommends image uploads when the live case explicitly accepts them",async()=>{
   const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
     id:"0x"+"1".repeat(64),brief:"Design a logo system. Supply SVG exports and PNG previews.",phase:"tracked",
     rewardUnits:"3000000",updatedAt:"2026-12-13T23:33:21Z",rulings:[{milestone:"prize",rubric:"Brief",priceUnits:"3000000"}]};
   const ordinary={...row,id:"0x"+"2".repeat(64),brief:"Write an explainer on hash-based signatures."};
+  const visual={...row,id:"0x"+"3".repeat(64)};
+  const pending={...row,id:"0x"+"4".repeat(64)};
   const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
   vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
   vi.stubGlobal("location",{search:""});
   vi.stubGlobal("setInterval",vi.fn());
-  vi.stubGlobal("fetch",async url=>({ok:url==="/completed.json",json:async()=>({version:1,evaluations:[],inProgress:[row,ordinary]})}));
+  vi.stubGlobal("fetch",async url=>{
+    if(url==="/completed.json")return {ok:true,json:async()=>({version:1,evaluations:[],inProgress:[row,ordinary,visual,pending]})};
+    const entry=[row,visual].find(r=>url.endsWith(r.id+".json"));
+    if(!entry)return {ok:false};
+    return {ok:true,json:async()=>({id:entry.id,network:entry.network,phase:"tracked",milestones:[
+      {milestone:"prize",status:"Awaiting close of entries"+(entry===visual?" · still images accepted":"")}
+    ]})};
+  });
   await import("../../site/assets/explorer.mjs");
-  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("2 records"));
-  const cards=roots.get("#records").querySelectorAll("article");
-  const card=id=>JSON.stringify(cards.find(c=>c.dataset.key.endsWith(id)));
-  expect(card(row.id)).toContain("PNG, JPEG or WebP");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("4 records"));
+  const card=id=>JSON.stringify(roots.get("#records").querySelectorAll("article").find(c=>c.dataset.key.endsWith(id)));
+  await vi.waitFor(()=>expect(card(row.id)).toContain("text-only"));
+  expect(card(row.id)).not.toContain("Attach up to two still images");
   expect(card(row.id)).toContain("Awaiting close of entries");
   expect(card(row.id)).not.toContain("Outside service terms");
   expect(card(ordinary.id)).not.toContain("PNG, JPEG or WebP");
+  expect(card(visual.id)).toContain("PNG, JPEG or WebP");
+  expect(card(visual.id)).not.toContain("text-only");
+  expect(card(pending.id)).not.toMatch(/text-only|PNG, JPEG or WebP/);
+  expect(card(pending.id)).toContain("Check the live case");
 });
 
 it.each(["tempo-mainnet","tempo-testnet"])("guides still image assignments on %s and warns for animation",async network=>{
