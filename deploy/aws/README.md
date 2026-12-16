@@ -90,6 +90,8 @@ After startup each worker rechecks the chain, Taskmarket revision and both evalu
 
 Run the **Evaluator health** workflow on main to read the latest timestamped host sample, backup checks, scan cursors, publication delay, retry counts and the six existing alarm states. The host samples every minute. A missing or stale report fails the read. The workflow summary is visible in the public repository and contains operational counters only. Existing CloudWatch alarms retain their notification settings.
 
+On the Foundation host, `combinedAlarms` identifies the two alarms that cover both Tempo networks. Their `taskmarket-evaluator-testnet` prefix is the stack name. A case held for review on either network sets `needsAttention` and can fail the workflow even when both workers are ready. Check each worker and the public case deadlines before attributing an alarm to a network. The four scan lag and publication alarms each identify a specific network.
+
 ### Foundation administrator setup
 
 Use the Foundation Apps SSO profile in us-east-1 for changes to the deployment boundary. The separate `internet-court-taskmarket-delivery` stack in [delivery.yaml](delivery.yaml) uses the existing GitHub OIDC provider. Supply the evaluator instance ID and the existing instance role name. The trust policy binds the immutable Foundation organization and repository IDs and the main ref. The publisher can push images to the evaluator repository, request the fixed application release document on that instance, read the matching release receipts, and upload static site assets. The monitor can read the single health object and the evaluator alarms. The app containers retain the wallet access needed for evaluation.
