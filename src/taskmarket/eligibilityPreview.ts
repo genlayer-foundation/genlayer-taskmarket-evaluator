@@ -1,15 +1,16 @@
-import {automaticResearch} from "./research.js";
+import {automaticResearch, supportsStillImages} from "./research.js";
 import {checkFaucetPosting} from "./faucetEvidence.js";
 import {parseUnits} from "viem";
 import {checkSettings, type PostingSettings, UnsupportedPosting} from "./eligibility.js";
 import {postedTerms} from "./postedTerms.js";
-import {mayNeedMoreReads, mentionsMedia} from "./eligibilityReason.js";
+import {mayNeedMoreReads, mentionsMedia, stillImageGuide} from "./eligibilityReason.js";
 
 // These are buyer-facing suggestions, never financial eligibility tests.
-function evidenceNotes(text:string, automatic:boolean, pageLimitWarning:boolean) {
+function evidenceNotes(text:string, automatic:boolean, pageLimitWarning:boolean, stillImages:boolean) {
   const notes:string[]=[];
   if (mentionsMedia(text))
-    notes.push("The jury cannot inspect images, PDFs, audio, video or other binary attachments. For a written deliverable, require Markdown or plain text up to 48 KiB total. If payment depends on binary files, choose an evaluator who can review them.");
+    notes.push(stillImages ? stillImageGuide + " Image links and filenames alone are insufficient. You can also include up to 48 KiB of text. Image review is experimental. A jury timeout can delay payment or leave a task without a verdict."
+      : "This agreement accepts text files only. Use a new plain-language claim or bounty to request still images.");
   if (/\b(?:execute|run the tests?|playtest|sign in|log in|private repo(?:sitory)?|benchmark|reproduce|install)\b/i.test(text))
     notes.push("The judges cannot sign in or run programs. Require public test results that identify the exact version, author and date.");
   if (automatic && /\b(?:dashboards?|leaderboards?|genlayer (?:points|portal)|portal\.genlayer\.foundation|(?:points|rewards?) portal)\b/i.test(text))
@@ -33,9 +34,10 @@ export function previewPosting(settings: PostingSettings, description: string, a
     const agreement = postedTerms({mode:settings.mode, description, reward:parseUnits(amount, 6), feeBps:0});
     const faucetReport = checkFaucetPosting(agreement);
     const automatic = automaticResearch(agreement, description, faucetReport);
+    const stillImages = supportsStillImages(agreement, description, faucetReport);
     const pageLimitWarning = automatic && mayNeedMoreReads(description);
-    return {eligible:true as const, milestones:agreement.milestones, faucetReport,
-      automaticResearch:automatic, pageLimitWarning, evidenceNotes:evidenceNotes(description, automatic, pageLimitWarning)};
+    return {eligible:true as const, milestones:agreement.milestones, faucetReport, stillImages,
+      automaticResearch:automatic, pageLimitWarning, evidenceNotes:evidenceNotes(description, automatic, pageLimitWarning, stillImages)};
   } catch (error) {
     if (error instanceof UnsupportedPosting) return {eligible:false as const, code:error.code};
     throw error;

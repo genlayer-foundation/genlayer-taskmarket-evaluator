@@ -20,6 +20,7 @@ import {
 import { verifiedPosting } from "./tempo.js";
 import { matchesTaskDescription } from "./description.js";
 import { webSources } from "./webSources.js";
+import { imageFormat, maxImageBytes, maxImages, renderStill } from "./stillImages.js";
 
 export class SourceNotFound extends Error {}
 export const artifactMismatch = "Downloaded artifact differs from the submitted bytes";
@@ -251,7 +252,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   if (keccak256(raw) !== source.deliverable) throw new Review("Manifest differs from Tempo commitment");
   const manifest = textDecoder.decode(raw);
   const parsed = JSON.parse(manifest);
-  const v2 = job.agreement.mode === "bounty" && parsed?.version === "taskmarket-artifacts-v2";
+  const v2 = (job.agreement.mode === "bounty" || !!job.imagePolicy) && parsed?.version === "taskmarket-artifacts-v2";
   if (!v2 && sub.artifacts.some(a => a.kind === "web_link"))
     throw new Error("Unsupported web link in submission index");
   if (!v2 && sub.artifacts.some(a => a.kind === "pull_request"))
@@ -278,10 +279,15 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     if (!a) throw new Review("Artifact missing from the submitted manifest");
     return a;
   });
-  if (!v2 && job.agreement.mode === "bounty" && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
+  if (!v2 && (job.agreement.mode === "bounty" || job.imagePolicy) && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
     throw new Review("Public artifact index differs from the submitted manifest");
   let entryIssue: BountyEntryIssue | undefined;
-  if (entries.reduce((sum, e) => sum + e.sizeBytes, 0) > MAX_TEXT) entryIssue = bountyEntryIssues.size;
+  const formats = entries.map(e => job.imagePolicy === "still-images/v1" ? imageFormat(e) : undefined);
+  const imageCount = formats.filter(Boolean).length;
+  if (imageCount > maxImages || entries.reduce((sum,e,i)=>sum+(formats[i]?e.sizeBytes:0),0)>maxImageBytes)
+    entryIssue = bountyEntryIssues.media;
+  const overTextLimit = entries.reduce((sum,e,i)=>sum+(formats[i]?0:e.sizeBytes),0)>MAX_TEXT;
+  if (!job.imagePolicy && overTextLimit) entryIssue = bountyEntryIssues.size;
   const genericText = (e: typeof entries[number]) => /^application\/octet-stream(;|$)/i.test(e.mimeType) &&
     /\.(?:md|markdown|txt|csv|json|py)$/i.test(e.fileName);
   const pythonSource = (e: typeof entries[number]) => /\.py$/i.test(e.fileName) &&
@@ -291,8 +297,12 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   const staticSource = (e: typeof entries[number]) => !!job.researchPolicy &&
     /\.(?:js|mjs|cjs|ts|tsx|jsx|html|css|lean|scad|rs|go|sol|c|cpp|h|java|sql|diff|patch|toml|yaml|yml)$/i.test(e.fileName) &&
     /^(?:application\/(?:octet-stream|javascript|typescript|yaml)|text\/(?:javascript|html|css|x-[a-z0-9+-]+|typescript|yaml))(?:;|$)/i.test(e.mimeType);
-  if (!entryIssue && entries.some(e => !/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType) && !genericText(e) && !pythonSource(e) && !staticSource(e)))
+  if (!entryIssue && entries.some((e,i) => !formats[i] && (
+      (job.imagePolicy && /\.(gif|apng|jpe?g|png|webp)$/i.test(e.fileName)) ||
+      (!/^(text\/(plain|markdown|csv)|application\/json)(;|$)/i.test(e.mimeType) && !genericText(e) && !pythonSource(e) && !staticSource(e)))))
     entryIssue = bountyEntryIssues.media;
+  // Do not suggest shortening an unsupported image to fit the text allowance.
+  if (!entryIssue && overTextLimit) entryIssue = bountyEntryIssues.size;
   // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
   if (entryIssue) return {...evidence, files:[], entryIssue};
   // Keep unsupported link evidence retryable. Never send partial evidence to a jury.
@@ -317,6 +327,13 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
         throw new Review(artifactMismatch);
       entryIssue = bountyEntryIssues.checksums;
       continue; // Never send these bytes to a jury. Verify any remaining files.
+    }
+    const format = formats[i];
+    if (format) {
+      const image = await renderStill(data,format,imageCount);
+      if (!image) entryIssue ??= bountyEntryIssues.media;
+      else files.push({name:e.fileName,keccak256:e.keccak256Hash,text:"",image});
+      continue;
     }
     let text: string;
     try {

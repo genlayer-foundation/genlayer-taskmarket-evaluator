@@ -1,6 +1,7 @@
 import { keccak256, stringToHex, type Address, type Hash, zeroAddress } from "viem";
 import { z } from "zod";
 import { webDomains, webSources } from "./webSources.js";
+import type { StillImage } from "./stillImages.js";
 
 export const ousd = "0x20c0000000000000000000006a37da5c996874be";
 export const claimMode = keccak256(stringToHex("TMP.mode.claim")).slice(0, 10) as Hash;
@@ -112,7 +113,7 @@ export type Evidence = {
   submitBlock: string;
   submissionId: string;
   manifest: string;
-  files: { name: string; keccak256: Hash; text: string }[];
+  files: { name: string; keccak256: Hash; text: string; image?: StillImage }[];
 };
 export const bountyEntryIssues = {
   size: "Entry exceeds the 48 KiB text limit.",
@@ -183,6 +184,7 @@ export type RequesterResolution = {
 };
 type ResearchPolicy = "public-research/v1" | "public-research/v2" | "public-research/v3";
 export type Job = {
+  imagePolicy?: "still-images/v1";
   researchPolicy?: ResearchPolicy;
   faucetReportUrl?: string;
   faucetArchive?: {cutoffUTC: string; sha256: string};

@@ -150,7 +150,8 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
     const consequence = stage === "entries_open" ?
       "One unsupported attachment makes the whole bounty entry ineligible, even with a written explanation." :
       "An unsupported attachment can prevent the jury from evaluating the submission.";
-    card.append(element("p", "Submit up to 48 KiB of supported UTF-8 text. The jury cannot inspect images, PDFs, audio, video or other binary attachments. " + consequence, "file-notice"));
+    card.append(element("p", "Check the live case for still image support. Older cases keep their original rules. " +
+      guidance.stillImageGuide + " " + consequence, "file-notice"));
   }
   if (manySources) {
     card.append(element("p", "Automatic research covers at most six pages per entry or milestone. Include every reference the buyer requires. Where the brief allows, cite a page that supports several items.", "file-notice"));

@@ -1,4 +1,4 @@
-import {automaticResearch} from "./research.js";
+import {automaticResearch, supportsStillImages} from "./research.js";
 import {checkFaucetPosting} from "./faucetEvidence.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -40,12 +40,13 @@ export class Journal {
     const id = hash.parse(input);
     const existing = this.get(id);
     const source = existing ? existing.faucetReportUrl : checkFaucetPosting(agreement);
+    const posting = !existing && postedText && postedDescriptionHash === digest(postedText) ? postedText : undefined;
     const job: Job = {
       id,
       phase: "tracked",
       ...(source && {faucetReportUrl:source}),
-      ...(!existing && postedText && postedDescriptionHash && digest(postedText) === postedDescriptionHash &&
-        automaticResearch(agreement, postedText, source) && {researchPolicy:"public-research/v3" as const}),
+      ...(posting && supportsStillImages(agreement, posting, source) && {imagePolicy:"still-images/v1" as const}),
+      ...(posting && automaticResearch(agreement, posting, source) && {researchPolicy:"public-research/v3" as const}),
       ...(postedDescriptionHash && {postedDescriptionHash}),
       ...(project && {project}),
       agreement,

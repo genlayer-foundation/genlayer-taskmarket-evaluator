@@ -54,13 +54,15 @@ form.addEventListener("submit", async event => {
       list.append(item);
     }
     const media = guidance.mentionsMedia?.(values.get("brief"));
-    result.replaceChildren(node("h2", media ? "Check file support before funding" :
+    const unsupported = media && (!preview.stillImages || guidance.unsupportedMedia?.(values.get("brief")));
+    result.replaceChildren(node("h2", unsupported ? "Check file support before funding" :
+      media ? "Still image submissions" :
       preview.evidenceNotes.length ? "Check the evidence before funding" : "Eligible posting terms"));
     for (const note of preview.evidenceNotes) result.append(node("p", note));
     if (media && values.get("mode") === "bounty")
       result.append(node("p", "One unsupported attachment makes the whole bounty entry ineligible, even if the entry also includes a written explanation."));
     result.append(list);
-    if (!media && !preview.pageLimitWarning) result.append(node("p", values.has("project")
+    if (!unsupported && !preview.pageLimitWarning) result.append(node("p", values.has("project")
       ? "Choose Internet Court on the task, or set its wallet under Manage this project → Project reviewer for future tasks. After posting, Internet Court verifies the public project, owner or operator, and a single funding receipt for the full reward."
       : "Select Internet Court under “Who checks the work” when you post."));
     if (values.has("workerStake")) result.append(node("p", "The worker funds the stake when claiming. A positive jury award returns it to the worker. A zero award sends it to the task’s penalty recipient."));

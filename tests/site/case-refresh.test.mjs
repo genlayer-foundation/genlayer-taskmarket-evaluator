@@ -58,6 +58,12 @@ it("states file limits while awaiting bounty entries and clears the note when ju
   expect(JSON.stringify(list)).toContain("48 KiB");
   expect(JSON.stringify(list)).toContain("cannot inspect images");
   expect(JSON.stringify(list)).toContain("six pages");
+  record.milestones[0].status="Awaiting close of entries · still images accepted";
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(status.textContent).toBe("Awaiting close of entries");
+  expect(JSON.stringify(list)).toContain("PNG, JPEG or WebP");
+  expect(JSON.stringify(list)).toContain("GIFs");
+  expect(JSON.stringify(list)).not.toContain("cannot inspect images");
   record.phase="evaluating";
   record.milestones=[{...final,status:"Proposing"}];
   await vi.advanceTimersByTimeAsync(1000);

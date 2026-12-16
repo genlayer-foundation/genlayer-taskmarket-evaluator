@@ -12,8 +12,12 @@ export function filesOnly(brief:string) {
 // Opt in at enrollment, never when resuming an old journal or replacing a jury.
 // Only the unstructured posting itself can select the automatic reader. Generated
 // agreements have their own committed evidence terms, even with this rubric name.
-export function automaticResearch(agreement: Agreement, description: string, faucet?: string) {
+export function supportsStillImages(agreement: Agreement, description: string, faucet?: string) {
   return !faucet && agreement.version === "genlayer-taskmarket/v2" &&
-    agreement.rubricVersion === "taskmarket-posted-brief-v1" && agreement.brief === description.trim() &&
+    agreement.rubricVersion === "taskmarket-posted-brief-v1" && agreement.brief === description.trim();
+}
+
+export function automaticResearch(agreement: Agreement, description: string, faucet?: string) {
+  return supportsStillImages(agreement,description,faucet) &&
     agreement.milestones.every(m => !m.webDomains) && !filesOnly(description);
 }

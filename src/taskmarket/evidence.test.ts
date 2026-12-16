@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keccak256, sha256, stringToBytes, parseAbi, encodeEventTopics, encodeAbiParameters } from "viem";
 import { collectBounty, collectEvidence, indexedSettlement } from "./evidence.js";
+import sharp from "sharp";
 import { discover } from "./inbox.js";
 import { example, fixtureAddress } from "./demo.js";
 import { verifiedPosting } from "./tempo.js";
@@ -335,6 +336,38 @@ describe("public evidence", () => {
     await expect(collectEvidence(old,source,async()=>23n)).rejects.toThrow("media type");
     const binary = publicData("none",task.description,"claim",undefined,{name,bytes:Uint8Array.of(0,1,2)});
     await expect(collectEvidence(job,binary.source,async()=>23n)).rejects.toThrow("media type");
+  });
+  it("verifies the manifest and original image before deriving a jury preview, independently of the text cap",async()=>{
+    const bytes=await sharp({create:{width:256,height:256,channels:3,background:"blue"}}).png({compressionLevel:0}).toBuffer();
+    expect(bytes.length).toBeGreaterThan(48*1024);
+    const read=(tamper:Parameters<typeof publicData>[0],imagePolicy?:Job["imagePolicy"])=>{
+      const {source}=publicData(tamper,task.description,"claim",undefined,{name:"proof.PnG",bytes});
+      return collectEvidence({id,agreement,imagePolicy} as Job,source,async()=>23n);
+    };
+    const entry=await read("none","still-images/v1");
+    expect(entry.files[0]).toMatchObject({name:"proof.PnG",text:"",keccak256:keccak256(bytes),image:{source:"png",width:256,height:256}});
+    expect(entry.publicFiles?.[0].bytes).toBe(bytes.length);
+    await expect(read("none")).rejects.toThrow("text budget");
+    await expect(read("manifest","still-images/v1")).rejects.toThrow("Manifest differs");
+    for (const tamper of ["sha","keccak","file"] as const)
+      await expect(read(tamper,"still-images/v1")).rejects.toThrow("differs from the submitted bytes");
+    await expect(read("offline","still-images/v1")).rejects.toThrow("unavailable");
+  });
+  it("isolates unsupported bounty images while a missing image remains retryable",async()=>{
+    const bounty={...agreement,mode:"bounty" as const};
+    const job={id,agreement:bounty,imagePolicy:"still-images/v1"} as Job;
+    const data=await sharp({create:{width:16,height:16,channels:3,background:"red"}}).webp().toBuffer();
+    const read=(name:string,bytes:Uint8Array,tamper:Parameters<typeof publicData>[0]="none")=>{
+      publicData(tamper,taskDescription(bounty),"bounty",undefined,{name,bytes});
+      return collectBounty(job,requester,evaluator,1n,async()=>23n,async()=>false);
+    };
+    expect((await read("image.webp",data))[0].files[0].image?.source).toBe("webp");
+    expect((await read("image.gif",new Uint8Array(50*1024)))[0].entryIssue).toBe(bountyEntryIssues.media);
+    for (const file of ["image.gif","image.jpeg","image.png","image.svg"]) {
+      expect((await read(file,data))[0]).toMatchObject({entryIssue:bountyEntryIssues.media,files:[]});
+    }
+    expect((await read("image.webp",data,"sha"))[0]).toMatchObject({entryIssue:bountyEntryIssues.checksums,files:[]});
+    await expect(read("image.webp",data,"offline")).rejects.toThrow("unavailable");
   });
   it("pins published terms, canonical manifest, file bytes and the verified submission", async () => {
     const { source, submitTx, contents } = publicData("none");

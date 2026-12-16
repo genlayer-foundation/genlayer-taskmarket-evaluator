@@ -113,13 +113,13 @@ it("warns about a logo brief before entries close without marking a task or entr
   await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("2 records"));
   const cards=roots.get("#records").querySelectorAll("article");
   const card=id=>JSON.stringify(cards.find(c=>c.dataset.key.endsWith(id)));
-  expect(card(row.id)).toContain("cannot inspect images");
+  expect(card(row.id)).toContain("PNG, JPEG or WebP");
   expect(card(row.id)).toContain("Awaiting close of entries");
   expect(card(row.id)).not.toContain("Outside service terms");
-  expect(card(ordinary.id)).not.toContain("cannot inspect images");
+  expect(card(ordinary.id)).not.toContain("PNG, JPEG or WebP");
 });
 
-it.each(["tempo-mainnet","tempo-testnet"])("avoids recommending a visual assignment on %s and restores the CTA for text",async network=>{
+it.each(["tempo-mainnet","tempo-testnet"])("guides still image assignments on %s and warns for animation",async network=>{
   const result=element("section"),events={};
   const form={elements:{network:{}},addEventListener:(name,fn)=>{events[name]=fn;}};
   const draft=new Map([["network",network],["mode","bounty"],["reward","3"],["brief","Design a logo and supply a PNG preview."]]);
@@ -132,10 +132,18 @@ it.each(["tempo-mainnet","tempo-testnet"])("avoids recommending a visual assignm
   for (const project of [false,true]) {
     if (project) draft.set("project","on");
     const text=await submit();
-    expect(text).toContain("cannot inspect images");
+    expect(text).toContain("PNG, JPEG or WebP");
     expect(text).toContain("whole bounty entry");
-    expect(text).not.toMatch(/Select Internet Court|Choose Internet Court|Eligible posting terms/);
+    expect(text).toMatch(/Select Internet Court|Choose Internet Court/);
+    expect(text).toContain("8 MiB");
+    expect(text).toContain("jury timeout");
+    expect(text).toContain("GIFs");
   }
+  draft.set("brief","Make an animated GIF meme.");
+  events.input();
+  const unsupported=await submit();
+  expect(unsupported).toContain("Check file support before funding");
+  expect(unsupported).not.toMatch(/Select Internet Court|Choose Internet Court/);
   draft.delete("project");
   draft.set("brief","At least 10 entries in the main fully funded list, each with a working official link.");
   events.input();
@@ -147,7 +155,7 @@ it.each(["tempo-mainnet","tempo-testnet"])("avoids recommending a visual assignm
   events.input();
   const updated=await submit();
   expect(updated).toContain("Select Internet Court");
-  expect(updated).not.toContain("cannot inspect images");
+  expect(updated).not.toContain("PNG, JPEG or WebP");
 });
 
 it("flags a long list with a link per entry before delivery without disqualifying anyone",async()=>{

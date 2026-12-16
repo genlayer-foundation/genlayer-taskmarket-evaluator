@@ -39,9 +39,10 @@ const juryPrograms = {
   "public-research/v1": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v1.py", contracts))),
   "public-research/v2": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v2.py", contracts))),
   "public-research/v3": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
+  "still-images/v1": readFileSync(fileURLToPath(new URL("taskmarket_still_images.py", contracts))),
   "faucet-ranking/v1": readFileSync(fileURLToPath(new URL("taskmarket_faucet_ranking.py", contracts))),
-} satisfies Record<NonNullable<Job["juryPolicy"]>, Buffer>;
-export function juryProgram(policy: Job["juryPolicy"]) {
+} satisfies Record<NonNullable<Job["juryPolicy"] | Job["imagePolicy"]>, Buffer>;
+export function juryProgram(policy: Job["juryPolicy"] | Job["imagePolicy"]) {
   return policy ? juryPrograms[policy] : code;
 }
 function isResearch(policy: Job["juryPolicy"]) {
@@ -51,8 +52,18 @@ const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",
   "event NewTransaction(bytes32 indexed txId,address indexed recipient,address indexed activator)",
 ]);
+// A mixed bounty may have both text and visual entries. An attachment must
+// never change the program or comparison rules for another participant.
+export function entryPolicy(job: Job, j: Judgment) {
+  if (!entryEvidence(job,j).files.some(f=>f.image)) return job.juryPolicy;
+  if (job.imagePolicy !== "still-images/v1" || job.faucetReportUrl)
+    throw new Review("Image evidence requires an enrolled still image policy");
+  return job.imagePolicy;
+}
 export function inputs(job: Job, j: Judgment) {
   const e = entryEvidence(job, j);
+  const policy = entryPolicy(job,j);
+  const visual = policy === "still-images/v1";
   const milestone = j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find((m) => m.id === j.milestone)!;
   const metadata = {
     rubric_version: job.agreement.rubricVersion,
@@ -62,7 +73,7 @@ export function inputs(job: Job, j: Judgment) {
     tempoChainId: e.chainId,
     diamond: e.diamond,
     worker: e.worker,
-    ...((job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4") && {scorecard_policy:scorecardPolicy}),
+    ...(!visual && (job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4") && {scorecard_policy:scorecardPolicy}),
     ...(j.passageEvidence && e.publicFiles && {verifiedPublicFiles:e.publicFiles}),
     ...(j.passageEvidence && e.posting && {taskPostedAtUTC:e.posting.at, taskCreationTx:e.posting.tx}),
     ...(j.taskExpiresAtUTC && {taskExpiresAtUTC:j.taskExpiresAtUTC}),
@@ -75,8 +86,9 @@ export function inputs(job: Job, j: Judgment) {
     ...(j.bradburyPhase === 3 && { bradburyConsensus: bradburyDeployment.consensus }),
     ...(job.agreement.version === "genlayer-taskmarket/v2" && { decision_policy: "pass-fail" }),
     ...(job.juryPolicy === "faucet-ranking/v1" && {faucet_report:job.faucetReportUrl, faucet_archive:job.faucetArchive}),
-    ...(job.juryPolicy && {comparison_policy:job.juryPolicy, ranked_bounty:job.agreement.mode === "bounty"}),
-    ...((job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || isResearch(job.juryPolicy)) && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
+    ...(policy && {comparison_policy:policy, ranked_bounty:job.agreement.mode === "bounty"}),
+    ...(visual && {image_sources:milestone.webDomains ? "listed" : job.researchPolicy ? "automatic" : "files"}),
+    ...((visual || job.juryPolicy === "proposal-review/v2" || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || isResearch(job.juryPolicy)) && job.agreement.milestones.length > 1 && {milestone_count:job.agreement.milestones.length}),
     ...(!job.juryPolicy && j.compareFixedClaim && milestone.webDomains && job.agreement.version === "genlayer-taskmarket/v2"
       && job.agreement.mode !== "bounty" && !j.entryTx && {comparison_policy:"fixed-web-claim/v1"}),
     ...(milestone.webDomains && {
@@ -355,7 +367,8 @@ export async function bradbury(privateKey: Hash) {
       if (!deadlineMs || Date.now() >= deadlineMs) throw new Error("Bradbury deployment requires an open evaluation window");
       // Stop the SDK after signing. The durable journal is the source for every broadcast.
       const original = j.replaces ? await originalDeployment(j.replaces,args,account.address) : undefined;
-      const program = original?.code ?? juryProgram(job.juryPolicy);
+      const policy = entryPolicy(job,j);
+      const program = original?.code ?? juryProgram(policy);
       await verifyJuryProgram(program);
       const journaled = new Error("Deployment journaled");
       const signer: typeof account = {
@@ -372,7 +385,7 @@ export async function bradbury(privateKey: Hash) {
       let payload = original?.args ?? deploymentInputs(args);
       // The larger scorecard plus even a small inline brief can exceed Orbit's
       // deployment gas limit. Staging binds the same four arguments by hash.
-      const stage = isResearch(job.juryPolicy) || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
+      const stage = policy === "still-images/v1" || isResearch(job.juryPolicy) || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
         payload.reduce((sum,arg) => sum + Buffer.byteLength(arg), 0) > 4000;
       if (!original && stage) {
         const staged = await stageJuryInputs(args,j,save,deadlineMs,account,broadcaster);

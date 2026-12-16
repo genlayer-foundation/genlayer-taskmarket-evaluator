@@ -1,5 +1,6 @@
 import {renderSettlement} from "./settlement.mjs";
 import {claimFileIssue, deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import * as guidance from "./eligibility-reasons.mjs";
 import {linkedRoster} from "./bounty-roster.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
@@ -35,7 +36,9 @@ function render(data) {
   const note = deliveryNote(data);
   if (note) list.append(el("p", note));
   if (stage === "entries_open" || stage === "enrolled") {
-    const limits = el("p", "The jury reads up to 48 KiB of public UTF-8 text or supported source code per submission. It cannot inspect images, PDFs, audio, video or other binary attachments." +
+    const images = data.milestones.some(m => m.status?.endsWith(" · still images accepted"));
+    const limits = el("p", "The jury reads up to 48 KiB of public UTF-8 text or supported source code per submission. " +
+      (images ? guidance.stillImageGuide : "This case uses text-only rules. Its jury cannot inspect images or other binary attachments.") +
       (stage === "entries_open" ? " One unsupported file makes the whole entry ineligible. Check Taskmarket for the submission deadline." : "") +
       (data.milestones.some(m => m.webDomains?.length) ? "" : " If the task uses automatic research, the jury can read up to six pages per entry or milestone."));
     limits.className = "file-notice";

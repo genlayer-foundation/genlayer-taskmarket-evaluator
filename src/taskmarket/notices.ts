@@ -27,8 +27,11 @@ function participants(job: Job) {
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 function beforeJuryStatus(job: Job) {
   const bounty = job.agreement.mode === "bounty";
-  if (job.phase === "tracked")
-    return job.submissionClosedAt ? "No submission received" : bounty ? "Awaiting close of entries" : "Awaiting submission";
+  if (job.phase === "tracked") {
+    if (job.submissionClosedAt) return "No submission received";
+    const waiting = bounty ? "Awaiting close of entries" : "Awaiting submission";
+    return job.imagePolicy ? waiting + " · still images accepted" : waiting;
+  }
   if (job.phase === "window_closed" || job.message === "Evaluation deadline passed") return "Evaluator deadline passed";
   // Only expose known collection failures. Journal messages can contain private details.
   if (!bounty && job.phase === "review" && !job.judgments.length && !job.decision && !job.settlement) {

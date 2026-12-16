@@ -18,9 +18,15 @@ export const eligibilityReasons = {
 } as const;
 export type EligibilityCode = keyof typeof eligibilityReasons;
 
+export const stillImageGuide = "Attach up to two still images directly as PNG, JPEG or WebP (8 MiB total, 16 megapixels and 8,192 pixels per side per image). Judges see resized previews on light gray. GIFs, animated files, SVGs, PDFs, audio and video are unsupported.";
+
 // Advisory only. A brief may mention an image without requiring an image submission.
+export function unsupportedMedia(text:string) {
+  return /\b(?:gifs?|apng|animated|svgs?|mp4|mov|mp3|wav|blender|blend|glb|gltf|stl|zip|pdfs?|animations?|videos?|audio|vector artwork)\b/i.test(text);
+}
+
 export function mentionsMedia(text: string) {
-  return /\b(?:png|jpe?g|gif|webp|svg|mp4|mov|mp3|wav|blender|blend|glb|gltf|stl|zip|pdf|screenshots?|illustrations?|images?|animations?|videos?|audio|logos?|wordmarks?|brand marks?|vector artwork)\b/i.test(text);
+  return unsupportedMedia(text) || /\b(?:pngs?|jpe?gs?|webp|screenshots?|illustrations?|images?|memes?|photos?|posters?|logos?|wordmarks?|brand marks?)\b/i.test(text);
 }
 
 // Advisory only. Multiple items can share a page, and the buyer can allow a

@@ -28,10 +28,12 @@ describe("automatic evidence enrollment",()=>{
   ] as const)("pins the same policy the buyer sees for %s", async (brief,mode,automatic)=>{
     const db=new Journal(":memory:");
     try {
-      expect(previewPosting({...settings,mode},brief,"1")).toMatchObject({eligible:true,automaticResearch:automatic});
+      const preview = previewPosting({...settings,mode},brief,"1");
+      expect(preview).toMatchObject({eligible:true,automaticResearch:automatic,stillImages:!brief.includes("Faucet evidence:")});
       const id=digest(brief);
       db.track(id,terms(brief,mode),id,undefined,brief);
       const job=db.get(id)!;
+      expect(!!job.imagePolicy).toBe(preview.eligible && preview.stillImages);
       await pinJuryPolicy(job,()=>db.save(job),async()=>5n);
       expect(db.get(id)?.juryPolicy==="public-research/v3").toBe(automatic);
       expect(job.fundedJuryRotations).toBe(5);
@@ -41,6 +43,7 @@ describe("automatic evidence enrollment",()=>{
   it.each([
     ["public-research/v1","7eaf5ef2eb603ef50ce02b544e7cfb35bad3538072948b3c317c197cf5d74562"],
     ["public-research/v2","87063b583e2e1d5305534b7d973b8bae995d7e5a31aaad3f50ab56fdc1e27849"],
+    ["public-research/v3","62de2d391bf7e1af45c9228ecb945b1c18acdef323429067df81799188929b99"],
   ] as const)("keeps %s byte-identical for an existing bounty, including its later entries",async(policy,sha)=>{
     const brief="Includes 2-3 working links to official sources.", id=digest(brief);
     const previous:Job={id,agreement:terms(brief,"bounty"),phase:"tracked",judgments:[],
@@ -49,7 +52,7 @@ describe("automatic evidence enrollment",()=>{
     expect(previous.juryPolicy).toBe(policy);
     const original = juryProgram(previous.juryPolicy);
     expect(createHash("sha256").update(original).digest("hex")).toBe(sha);
-    expect(juryProgram("public-research/v3").equals(original)).toBe(false);
+    expect(juryProgram("still-images/v1").equals(original)).toBe(false);
     const next:Job=JSON.parse(JSON.stringify(previous));
     next.judgments=[{milestone:"prize",tx:digest("started")},{milestone:"prize"}];
     await pinJuryPolicy(next,()=>{throw Error("unexpected rewrite");},async()=>10n);
@@ -75,6 +78,7 @@ describe("automatic evidence enrollment",()=>{
       const structured=JSON.stringify(agreement);
       db.track(digest("structured"),agreement,digest(structured),undefined,structured);
       expect(db.get(digest("structured"))?.researchPolicy).toBeUndefined();
+      expect(db.get(digest("structured"))?.imagePolicy).toBeUndefined();
       const j={milestone:"delivery",tx:digest("pending")};
       const pilot: Job=JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
       const pinned={...old,judgments:[j],evidence:{...pilot.evidence!,taskReference:"TSK-ABCDEF12"}};
@@ -91,10 +95,10 @@ describe("automatic evidence enrollment",()=>{
 
 describe("evidence limits before funding",()=>{
   it.each([
-    ["Supply a JPEG illustration.", "cannot inspect images"],
+    ["Supply a JPEG illustration.", "PNG, JPEG or WebP"],
     ["Write an operator checklist in Markdown or PDF.", "PDFs"],
-    ["Design a logo system and a standalone brand mark.", "cannot inspect images"],
-    ["Deliver the vector artwork as SVG exports.", "cannot inspect images"],
+    ["Design a logo system and a standalone brand mark.", "PNG, JPEG or WebP"],
+    ["Deliver the vector artwork as SVG exports.", "PNG, JPEG or WebP"],
     ["Run the tests and include the revision.", "cannot sign in or run programs"],
     ["Cite ten distinct sources.", "at most six pages"],
     ["At least 10 entries in the main fully funded list, each with a working official link.", "at most six pages"],

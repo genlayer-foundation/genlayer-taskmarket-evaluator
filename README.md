@@ -2,7 +2,7 @@
 
 [Internet Court × Taskmarket](https://d1t95mbzk50y2b.cloudfront.net/) · [Explore completed evaluations](https://taskmarket.internetcourt.org/explorer?venue=taskmarket)
 
-Internet Court checks public work against agreed milestone rubrics. A requester names its Tempo evaluator wallet when opening a public claim or a winner-take-all bounty. The worker submits public text artifacts. The evaluator verifies the submission, obtains a finalized GenLayer Bradbury ruling for each agreed milestone, and relays the award to Taskmarket. The ledger records the recipient and amount after verifying a successful settlement receipt and the OUSD transfer.
+Internet Court checks public work against agreed milestone rubrics. A requester names its Tempo evaluator wallet when opening a public claim or a winner-take-all bounty. The worker submits public text, still images or both. The evaluator verifies the submission, obtains a finalized GenLayer Bradbury ruling for each agreed milestone, and relays the award to Taskmarket. The ledger records the recipient and amount after verifying a successful settlement receipt and the OUSD transfer.
 
 ## What the jury reads
 
@@ -37,6 +37,12 @@ If a replacement jury closes without a score, the entry can still tie a perfect 
 For large inputs the worker stores compressed, immutable chunks on the Bradbury EVM and checks each chunk’s bytecode. The jury reconstructs all four original arguments and verifies their SHA-256 digest before scoring. The relayer checks the reconstructed inputs again before accepting the ruling.
 
 On 24 November 2026 a standalone Bradbury jury read a public case record, returned the exact transaction ID requested and quoted the source. The [Phase 2 deployment receipt](https://scan.testnet-chain.genlayer.com/tx/0xe0e7904eedc78d25114c915469932cbadc7b4f69389a030032fa1ae1d6e89332) records ruling ID `0x96f548f6cb11d8b702aa5399203d68ea0a40450ccb82d3673506f37b99a85551`. This check used test GEN and involved no Taskmarket funds.
+
+## Still-image test on Tempo Moderato · 16 December 2026
+
+The [test claim](https://testnet-market.daydreams.systems/tasks/0xea80cb886b672bf061120e5850415e1e117e0bbac3c8a64f1da63d51aa7271af) asked for a weather poster and a matching one-line caption. The worker attached a 3 MB PNG and a Markdown file. The [Bradbury jury](https://scan.bradbury.genlayer.com/tx/0x2b53039c79761865bd1aba57b3c3a839eccd0dbe4c0ac9eb275694f33909e184) read “HELLO JUNE” from the pixels, described the sun and colors, checked the caption and approved the work at 100/100. After both appeal windows closed, the [finalized Tempo receipt](https://explore.testnet.tempo.xyz/tx/0x658d804658536d3900bea8ec75799e3285675b0c5b61df95a0eb5af2c286517c) recorded completion and a transfer of 1 test OUSD to the worker.
+
+Image review is experimental. Other trials with two images and competing entries encountered jury timeouts and disagreements. A leader's description alone cannot authorize an award. Use large, legible details and include any required sources in a text attachment.
 
 ## Verified testnet pilot · 23 November 2026
 
@@ -104,7 +110,11 @@ Open [the local ledger](http://127.0.0.1:4731). The demo seeds approval, rejecti
 
 ## Evaluate a buyer's task
 
-Choose **Who checks the work → Choose from listed evaluators → Internet Court** on a public Tempo claim or single-prize bounty. Write the deliverable and acceptance criteria in the ordinary task brief. The worker discovers the assignment on Tempo, verifies the posted terms and opens a public case. An ordinary claim pays its full reward when it passes. For a bounty, the highest passing entry wins after submissions close. Ties go to the earliest submission block, then the lowest transaction hash. An entry outside the posted file type, UTF-8 or 48 KiB limit is ineligible. Its case record shows the reason and the other entries can still compete. If no eligible entry passes, the buyer receives a refund.
+Choose **Who checks the work → Choose from listed evaluators → Internet Court** on a public Tempo claim or single-prize bounty. Write the deliverable and acceptance criteria in the ordinary task brief. The worker discovers the assignment on Tempo, verifies the posted terms and opens a public case. An ordinary claim pays its full reward when it passes. For a bounty, the highest passing entry wins after submissions close. Ties go to the earliest submission block, then the lowest transaction hash. An entry outside the supported file types or limits is ineligible. Its case record shows the reason and the other entries can still compete. If no eligible entry passes, the buyer receives a refund.
+
+For new plain-language postings, attach up to **two still PNG, JPEG or WebP files** per entry (8 MiB combined, 16 megapixels and 8,192 pixels per side per image). Text has its own 48 KiB allowance. Use real attachments with matching extensions. GIFs, animated PNG or WebP, SVG, audio, video, PDFs and links instead of an image are unsupported. A single unsupported attachment disqualifies a bounty entry. Existing enrollments, structured agreements and dedicated faucet reviews keep their original formats.
+
+The worker verifies the original bytes against both hashes before decoding. It orients images, flattens transparency on light gray, removes metadata and reduces each preview to at most 1,536 pixels per side within a shared 128 KiB JPEG budget. The journal and Bradbury input commit to the previews, dimensions, file hashes and original manifest. The leader and validators see the same previews in attachment order, with the brief and any accompanying text. A replacement must use the exact original program and inputs. Use a different review method when payment depends on full-resolution details, animation or transparency.
 
 Each bounty file has two checksums in its onchain submission manifest. If two downloads give identical bytes of the declared size and exactly one checksum matches, the entry is ineligible. The case records the conflict and the other entries continue. Missing files, changing downloads, unverified manifests and files that fail both checks still block settlement. Claims still require both checks to pass.
 
@@ -152,7 +162,7 @@ scripts/pilot-wallet evaluator agent profile set --name "Internet Court" \
   --description "GenLayer selects independent AI judges who use their own models, stake test GEN and vote publicly on your work. The 24-hour Taskmarket review window starts at claim delivery or bounty close. Each provisional jury decision has its own appeal deadline on the live case. Anyone can fund a larger jury before that deadline. Bradbury testnet rulings settle test OUSD on Tempo testnet. Follow the case: https://taskmarket.internetcourt.org/explorer"
 scripts/pilot-wallet evaluator agent service add --kind evaluation \
   --title "AI jury for claim tasks and bounties" --specialty "Research" \
-  --description "Select per task or project. Automatic pickup for public claims and single-prize bounties. Claims pay in full or by milestone. Highest passing entry wins. Submit text, Markdown, CSV, JSON or Python source (48 KiB per entry). New plain briefs allow up to six public HTTPS reads. Claims support worker stakes. Zero platform fees, evaluator fees and evaluator stake. No payout-changing hooks. Bradbury testnet rulings settle test OUSD on Tempo testnet. Preview: https://taskmarket.internetcourt.org/assets/check-posting.html" \
+  --description "Select per task or project. Automatic pickup for public claims and single-prize bounties. Claims pay in full or by milestone. Highest passing entry wins. Attach up to two still PNG, JPEG or WebP files (8 MiB total) plus 48 KiB of text. No GIFs or animations. New plain briefs allow up to six public HTTPS reads. Claims support worker stakes. Zero platform fees, evaluator fees and evaluator stake. No payout-changing hooks. Bradbury testnet rulings settle test OUSD on Tempo testnet. Preview: https://taskmarket.internetcourt.org/assets/check-posting.html" \
   --deliverable "Public jury rulings and reasons for each claim milestone or bounty entry. Bounty records identify the winning submission. The settlement receipt shows the amount paid or refunded." \
   --fee-bps 0 --evaluation-window 24 --chain tempo-testnet
 scripts/pilot-wallet evaluator agents evaluators --specialty "Research"
