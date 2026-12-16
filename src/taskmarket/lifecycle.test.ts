@@ -360,6 +360,67 @@ describe("native Taskmarket appeals",()=>{
     expect(forwarder).toHaveBeenCalledWith(raw.calls[0].to);
     expect(await settlementCall({calls:raw.calls},r,async()=>false)).toEqual({});
   });
+  it("checks a full day of finalized appeal history in bounded consecutive pages after settlement",async()=>{
+    // Mainnet K8MJDFBN's verdict and payment blocks span nine 20,000-block pages.
+    const first=53983349n, last=54144544n;
+    for (const status of [4,6]) {
+      const j=job(), checks:Array<[bigint,bigint]>=[];
+      const io={
+        getBlock:async()=>({number:last}),
+        getTransactionReceipt:async()=>({blockNumber:first}),
+        getLogs:async({fromBlock,toBlock}:{fromBlock:bigint,toBlock:bigint})=>{
+          checks.push([fromBlock,toBlock]);return [];
+        },
+      } as unknown as Parameters<typeof observeDispute>[2];
+      for (let tick=1;tick<=3;tick++) {
+        expect(await observeDispute(j,status,io)).toBe(tick<3);
+        expect(checks).toHaveLength(tick*3);
+      }
+      let next=first;
+      for (const [from,to] of checks) {
+        expect(from).toBe(next);
+        expect(to-from).toBeLessThan(20000n);
+        next=to+1n;
+      }
+      expect(next).toBe(last+1n);
+      expect(j.phase).toBe("appealing");
+      expect(j.settlement).toBeUndefined();
+    }
+  });
+  it("retries a failed appeal page and stops on a late appeal before considering payment",async()=>{
+    const j=job(), starts:bigint[]=[];
+    let retry=true;
+    const io={
+      getBlock:async()=>({number:100000n,timestamp:20n}),
+      getTransactionReceipt:async({hash}:{hash:Hash})=>hash===appealTx?appeal:{blockNumber:1n},
+      getLogs:async({fromBlock,event}:{fromBlock:bigint,event:{name:string}})=>{
+        if (event.name!=="TaskAppealed") return [];
+        starts.push(fromBlock);
+        if (fromBlock===20001n && retry) {retry=false;throw new Error("RPC offline");}
+        return fromBlock===40001n?[{transactionHash:appealTx,blockNumber:40001n,blockHash:digest("appealb")}]:[];
+      },
+      readContract:async({functionName}:{functionName:string})=>functionName==="getTaskTerms"?{resolutionWindowSecs:30}:{expiryTime:53n},
+    } as unknown as Parameters<typeof observeDispute>[2];
+    await expect(observeDispute(j,4,io)).rejects.toThrow("RPC offline");
+    expect(j.disputeCursor).toBe("20001");
+    expect(await observeDispute(j,4,io)).toBe(true);
+    expect(starts).toEqual([1n,20001n,20001n,40001n]);
+    expect(j.nativeDispute?.appealTx).toBe(appealTx);
+    expect(j.phase).toBe("disputed");
+    expect(j.settlement).toBeUndefined();
+  });
+  it("yields after one slow page or while a dispute is open",async()=>{
+    for (const status of [4,9]) {
+      const now=vi.spyOn(Date,"now").mockReturnValue(0);
+      try {
+        const j=job(),getLogs=vi.fn(async()=>{if(status===4)now.mockReturnValue(2000);return [];});
+        const io={getBlock:async()=>({number:100000n}),getTransactionReceipt:async()=>({blockNumber:1n}),getLogs};
+        expect(await observeDispute(j,status,io as unknown as Parameters<typeof observeDispute>[2])).toBe(true);
+        expect(getLogs).toHaveBeenCalledTimes(1);
+        expect(j.disputeCursor).toBe("20001");
+      } finally { now.mockRestore(); }
+    }
+  });
   it("recovers an appeal and a lapsed dispute independently of polling interval and retains the original jury decision",async()=>{
     const j=job(),r=fixture("split-payout");
     const io={getTransactionReceipt:async({hash}:{hash:Hash})=>

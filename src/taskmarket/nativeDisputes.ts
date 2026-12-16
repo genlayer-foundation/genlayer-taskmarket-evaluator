@@ -67,8 +67,22 @@ export async function observeDispute(job:Job, status:number, io=client) {
   let start=job.disputeCursor?BigInt(job.disputeCursor):(await io.getTransactionReceipt({hash:job.evaluateTx})).blockNumber;
   if (!job.nativeDispute) {
     if (start>tip) return status===9;
-    const end=tip<start+19999n?tip:start+19999n;
-    const [appeal]=await io.getLogs({address:diamond,event:abi[0],args:{taskId:job.id},fromBlock:start,toBlock:end,strict:true});
+    // A one-day hold spans about nine log pages on Tempo. Once the market has
+    // settled, catch up without waiting a whole worker tick between fast reads.
+    // Stop at the first appeal and never advance past an unverified page.
+    const readPage=async (fromBlock:bigint)=>{
+      const end=tip<fromBlock+19999n?tip:fromBlock+19999n;
+      const [appeal]=await io.getLogs({address:diamond,event:abi[0],args:{taskId:job.id},fromBlock,toBlock:end,strict:true});
+      return {appeal,end};
+    };
+    const maxPages=status===4 || status===6 ? 3 : 1;
+    const yieldAt=Date.now()+1000;
+    let {appeal,end}=await readPage(start);
+    for (let pages=1; !appeal && end<tip && pages<maxPages && Date.now()<yieldAt; pages++) {
+      start=end+1n;
+      job.disputeCursor=String(start);
+      ({appeal,end}=await readPage(start));
+    }
     if (!appeal) {
       if (end<tip) {job.disputeCursor=String(end+1n); return true;}
       // May observe a newer task state than the log provider; scan this range again on the next tick.
