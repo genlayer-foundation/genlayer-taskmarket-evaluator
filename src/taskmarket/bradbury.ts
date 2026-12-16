@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { abi as genAbi } from "genlayer-js";
 import { testnetBradbury } from "genlayer-js/chains";
@@ -19,7 +18,8 @@ import {
 } from "viem";
 import { address, commitment, entryEvidence, mainnet, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { juryCall, journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
-import { stageJuryInputs, stagedDescriptor } from "./juryInputs.js";
+import { deploymentInputs, matchesOriginalStream, stageJuryInputs, stagedDescriptor, type ReadInputCode } from "./juryInputs.js";
+export { deploymentInputs } from "./juryInputs.js";
 import {readArchiveDigest} from "./faucetArchive.js";
 import { webSources } from "./webSources.js";
 import { observeAppeal, juryRounds, sharedJuryHead, type AppealQuote, type JuryRound } from "./juryRounds.js";
@@ -85,12 +85,6 @@ export function inputs(job: Job, j: Judgment) {
     }),
   };
   return [job.agreement.brief, JSON.stringify(e.files), milestone.rubric, JSON.stringify(metadata)];
-}
-export function deploymentInputs(args: string[]) {
-  const [brief, submission, rubric, metadata] = args;
-  if (Buffer.byteLength(submission) < 8192) return args;
-  const packed = "deflate-v1:" + deflateSync(submission).toString("base64");
-  return Buffer.byteLength(packed) < Buffer.byteLength(submission) ? [brief,packed,rubric,metadata] : args;
 }
 const evm = createPublicClient({ transport: http(bradburyEndpoint) });
 // The GenVM node supports simulation and reads. Only Orbit accepts signed broadcasts.
@@ -317,18 +311,19 @@ async function originalDeployment(original: NonNullable<Judgment["replaces"]>, e
   const {args:[params]} = decodeFunctionData({abi:juryCall,data:transaction.input});
   if (params.sender.toLowerCase()!==payer.toLowerCase() || params.recipient!==zeroAddress)
     throw new Review("Original jury is not an evaluator deployment");
-  return checkedOriginalProgram(params.txCalldata,expected);
+  return checkedOriginalProgram(params.txCalldata,expected,address=>juryReader.getCode({address}));
 }
-export function checkedOriginalProgram(calldata:Hash, expected:string[]) {
+export async function checkedOriginalProgram(calldata:Hash, expected:string[], readCode:ReadInputCode) {
   const payload = fromRlp(calldata);
   if (!Array.isArray(payload) || payload.length!==3 || typeof payload[0]!=="string" || typeof payload[1]!=="string" || payload[2]!=="0x00")
     throw new Review("Expected the original non-leader-only jury program");
   const data = genAbi.calldata.decode(hexToBytes(payload[1] as Hash));
   const args = data instanceof Map ? data.get("args") : undefined;
-  if (!Array.isArray(args) || args.length!==4 || !args.every(x=>typeof x==="string"))
+  if (!Array.isArray(args) || args.length!==4 || !args.every(x=>typeof x==="string") || expected.length!==4)
     throw new Review("Original jury inputs are missing");
   const same = (values:string[]) => values.every((v,i)=>v===args[i]);
-  if (!same(expected) && !same(deploymentInputs(expected)) && !same(stagedDescriptor(expected)))
+  if (!same(expected) && !same(deploymentInputs(expected)) && !same(stagedDescriptor(expected)) &&
+      !await matchesOriginalStream(args,expected,readCode))
     throw new Review("Original jury inputs differ from the committed case");
   return {code:hexToBytes(payload[0] as Hash), args:args as string[], calldata};
 }
