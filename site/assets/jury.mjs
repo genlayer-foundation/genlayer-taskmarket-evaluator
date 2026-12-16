@@ -1,4 +1,5 @@
 "use strict";
+import {linkedRoster} from "./bounty-roster.mjs";
 
 export function rulingLinks(m) {
   const phase = m.bradburyPhase ?? 2;
@@ -86,7 +87,7 @@ const delivery = {
 function exhaustedJury(milestones) {
   return milestones?.every(m => m.entryIssue || m.status === "Finalized") &&
     milestones.some(m => m.tx && m.originalJury && m.originalJury !== m.tx && m.status === "Finalized" &&
-      !m.result && m.score == null && !m.juryStale && !m.refreshPending && m.rounds?.length);
+      !m.result && m.score == null && !m.juryStale && !m.refreshPending && (m.rounds?.length || linkedRoster(m)));
 }
 
 const fileIssues = new Map([

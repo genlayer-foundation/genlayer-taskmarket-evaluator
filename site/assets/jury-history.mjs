@@ -1,3 +1,5 @@
+import {linkedRoster} from "./bounty-roster.mjs";
+
 const votes = ["No public vote", "Returned a result", "Execution error", "Timeout", "Nondeterministic disagreement", "Deterministic violation"];
 const outcomes = ["Awaiting result", "Majority agreement", "Majority disagreement", "Majority timeout", "Deterministic violation", "No majority"];
 function el(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
@@ -5,7 +7,9 @@ function el(tag, text) { const node = document.createElement(tag); node.textCont
 export function appendJury(card, m) {
   if (!m.tx) return;
   card.append(el("h3","Jury rounds"));
-  if (!m.rounds?.length) {
+  if (linkedRoster(m)) {
+    card.append(el("p","Open the Phase 3 ruling below to see the jury roster and votes."));
+  } else if (!m.rounds?.length) {
     card.append(el("p", m.bradburyPhase === 3
       ? "A verified jury roster is not available for this ruling yet."
       : "This archived Phase 2 record does not include a verified jury roster."));
@@ -41,7 +45,9 @@ export function appendJury(card, m) {
     const steps = el("ol","");
     for (const d of m.history) {
       const li = el("li","Decision " + d.decision + " · " + d.status + " · appeal deadline " + new Date(d.deadline*1000).toUTCString());
-      if (d.result) li.append(el("p",d.result.verdict + " · " + d.result.reasoning));
+      const current = d.status === "Finalized" && m.status === d.status && m.decision === d.decision && m.deadline === d.deadline;
+      const result = d.result ?? (current ? m.result : undefined);
+      if (result) li.append(el("p",result.verdict + " · " + result.reasoning));
       steps.append(li);
     }
     history.append(steps); card.append(history);

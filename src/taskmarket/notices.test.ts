@@ -2,10 +2,74 @@ import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CaseNotices, publicCasePhase, type LiveCase } from "./notices.js";
+import { CaseNotices, casePayload, publicCasePhase, type CaseMilestone, type LiveCase } from "./notices.js";
 import { Journal } from "./store.js";
 import type { Job } from "./model.js";
 import type { LiveRuling } from "./bradbury.js";
+
+describe("large bounty publication", () => {
+  const hash=(i:number)=>("0x"+i.toString(16).padStart(64,"0")) as Job["id"];
+  const round={index:0,committed:5,revealed:5,result:1,jurors:Array.from({length:5},(_,i)=>({address:("0x"+(i+1).toString(16).padStart(40,"0")) as Job["id"],vote:1}))};
+  function bounty(count:number, reason:string):LiveCase {
+    const result={verdict:"approve",reasoning:reason};
+    const decision={decision:"1",deadline:123,status:"Finalized",result};
+    return {id:hash(1),network:"tempo-mainnet",phase:"evaluating",bounty:{deadline:1900000000000},
+      milestones:Array.from({length:count},(_,i)=>({milestone:"Entry "+i,entryTx:hash(1000+i),tx:hash(2000+i),
+        evmTx:hash(3000+i),bradburyPhase:3,score:87,...decision,history:[decision],rounds:[round]}))};
+  }
+  it("keeps ordinary records unchanged and first removes only exact duplicates of the current decision",()=>{
+    const small=bounty(4,"OK");
+    small.milestones[0].evidenceLimited=true;
+    expect(casePayload(small)).toBe(JSON.stringify(small,(k,v)=>k==="evidenceLimited"?undefined:v));
+    small.milestones[0].rounds=[];
+    expect(JSON.parse(casePayload(small)).milestones[0].rounds).toBeUndefined();
+    expect(small.milestones[0].rounds).toEqual([]);
+    const record=bounty(190,"評".repeat(350));
+    const m=record.milestones[0];
+    m.history=[{...m.history![0],result:{verdict:"reject",reasoning:"Earlier finding"}}];
+    expect(Buffer.byteLength(JSON.stringify(record))).toBeGreaterThan(512000);
+    const payload=casePayload(record);
+    expect(Buffer.byteLength(payload)).toBeLessThanOrEqual(512000);
+    const published=JSON.parse(payload);
+    expect(published.milestones[0]).toEqual(m);
+    expect(published.milestones[1]).toEqual({...record.milestones[1],history:undefined});
+  });
+  it("keeps live appeals, original jury links, final reasons, scores, and the full local record",()=>{
+    const record=bounty(260,"x".repeat(1250));
+    const live:CaseMilestone={...record.milestones[0],status:"Accepted",decision:"2",deadline:1800000123,
+      quote:{bond:"10",funding:"20"},originalJury:hash(99),score:undefined};
+    record.milestones[0]=live;
+    const prior={decision:"0",deadline:100,status:"Accepted",result:{verdict:"reject",reasoning:"Original ruling"}};
+    record.milestones[1].history!.unshift(prior);
+    record.milestones[1].originalJury=hash(100);
+    record.milestones[2].juryStale=true;
+    record.milestones[3].refreshPending=true;
+    record.milestones[4].tx=undefined;
+    record.milestones[5].rounds=[round,{...round,index:1}];
+    const before=JSON.stringify(record);
+    const payload=casePayload(record);
+    expect(Buffer.byteLength(payload)).toBeLessThanOrEqual(512000);
+    expect(JSON.stringify(record)).toBe(before);
+    const ms:CaseMilestone[]=JSON.parse(payload).milestones;
+    expect(ms).toHaveLength(record.milestones.length);
+    expect(ms[0]).toEqual(live);
+    expect(ms[1].history).toEqual([prior,{decision:"1",deadline:123,status:"Finalized"}]);
+    expect(ms[1].result).toEqual(record.milestones[1].history![1].result);
+    for (const i of [2,3,4]) expect(ms[i].rounds).toEqual(record.milestones[i].rounds);
+    expect(ms[5].rounds).toEqual([]);
+    expect(ms.some(m=>m.rounds?.length===0)).toBe(true);
+    expect(ms.some(m=>m.status==="Finalized"&&m.rounds?.length)).toBe(true);
+    for (const [i,m] of ms.entries()) {
+      const source=record.milestones[i];
+      expect({...m,history:source.history,rounds:source.rounds}).toEqual(source);
+    }
+  });
+  it("keeps an oversized live publication pending rather than discarding appeal data",()=>{
+    const record=bounty(190,"評".repeat(350));
+    for (const m of record.milestones) m.status="Accepted";
+    expect(()=>casePayload(record)).toThrow("publisher limit");
+  });
+});
 
 describe("participant appeal notices", () => {
   it("keeps a verified final jury without a score across refreshes and a worker restart", async () => {

@@ -1,5 +1,6 @@
 import {renderSettlement} from "./settlement.mjs";
 import {claimFileIssue, deliveryNote, displayCase, evidenceLabel, caseOutcome, juryLabels, juryStage, missedSubmissionText, milestoneLabel, rulingLinks} from "./jury.mjs";
+import {linkedRoster} from "./bounty-roster.mjs";
 import {appendJury} from "./jury-history.mjs";
 import {appendChallenge} from "./appeal.mjs";
 const query = new URLSearchParams(location.search);
@@ -135,7 +136,7 @@ async function refresh() {
     if (data.id !== task || data.network !== network || !Array.isArray(data.milestones)) throw Error();
     connected = true; render(data);
     const juryComplete = data.milestones.every(m =>
-      !m.tx || m.status === "Canceled" || (m.status === "Finalized" && (m.bradburyPhase !== 3 || (m.rounds?.length && !m.refreshPending && !m.juryStale))));
+      !m.tx || m.status === "Canceled" || (m.status === "Finalized" && (m.bradburyPhase !== 3 || linkedRoster(m) || (m.rounds?.length && !m.refreshPending && !m.juryStale))));
     if (juryComplete && ["settled","expired","cancelled","window_closed"].includes(record.phase)) return;
     // A held bounty can still receive a Taskmarket receipt after the displayed cutoff.
     if (juryComplete && record.phase === "review") {

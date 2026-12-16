@@ -67,15 +67,58 @@ export function publicCasePhase(job: Pick<Job, "phase" | "decision" | "evaluateT
   }
 }
 
+// deploy/aws/host.py limits each PUT to 512,000 bytes. Keep the full journal
+// and only compact the public copy when a large bounty crosses that limit.
+const caseByteLimit = 512_000;
+export function casePayload(record: LiveCase): string {
+  // Older publishers reject unknown keys. The site derives evidenceLimited
+  // from the contract's fixed error prefix.
+  const encode = (data: LiveCase) => JSON.stringify(data, (key, value) => key === "evidenceLimited" ? undefined : value);
+  if (!record.bounty) return encode(record);
+  // Reserve [] on finalized entries for the link below. A genuinely
+  // missing roster must keep polling while the worker repairs it.
+  const entries = record.milestones.map(m =>
+    m.status === "Finalized" && m.bradburyPhase === 3 && m.entryTx && m.rounds?.length === 0
+      ? {...m, rounds:undefined} : m);
+  const full = encode({...record, milestones:entries});
+  if (Buffer.byteLength(full) <= caseByteLimit) return full;
+
+  // The last snapshot usually duplicates the current ruling. For multiple
+  // decisions keep every step and share only the identical final result.
+  const milestones = entries.map(m => {
+    const history = m.history;
+    const h = history?.at(-1);
+    if (m.status !== "Finalized" || !history || !h || h.decision !== m.decision || h.status !== m.status ||
+        h.deadline !== m.deadline || JSON.stringify(h.result) !== JSON.stringify(m.result)) return m;
+    return {...m, history:history.length === 1 ? undefined : [...history.slice(0,-1), {...h, result:undefined}]};
+  });
+  const compact = encode({...record, milestones});
+  let bytes = Buffer.byteLength(compact);
+  if (bytes <= caseByteLimit) return compact;
+
+  // An empty roster links to the full Phase 3 receipt. Prefer retaining
+  // unscored jury details and replace the largest finalized rosters first.
+  const candidates = milestones.flatMap((m, index) =>
+    m.status === "Finalized" && m.bradburyPhase === 3 && m.entryTx && m.tx && /^0x[0-9a-f]{64}$/i.test(m.tx) &&
+      !m.juryStale && !m.refreshPending && m.rounds?.length
+      ? [{index, scored:m.score != null, saving:Buffer.byteLength(JSON.stringify(m.rounds)) - 2}] : []);
+  candidates.sort((a,b) => Number(b.scored) - Number(a.scored) || b.saving - a.saving);
+  for (const {index,saving} of candidates) {
+    milestones[index] = {...milestones[index], rounds:[]};
+    bytes -= saving;
+    if (bytes <= caseByteLimit) return encode({...record, milestones});
+  }
+  // Leave the publication pending rather than dropping reasons or live data.
+  throw new Error("Bounty case exceeds publisher limit after compaction");
+}
+
 export function noticeIO(): IO {
   const base = new URL(process.env.TASKMARKET_PUBLIC_URL ?? "https://taskmarket.internetcourt.org").origin;
   const mailboxes = new Map<Address, string>();
   return {
     base, id: publicRulingId, observe: observeRuling, reasons: provisionalReasons, now: Date.now,
     async publish(record) {
-      // Older host publishers reject unrecognized keys. The website can
-      // derive evidenceLimited from the contract's fixed error prefix.
-      const payload = JSON.stringify(record, (key, value) => key === "evidenceLimited" ? undefined : value);
+      const payload = casePayload(record);
       await new Promise<void>((resolve, reject) => {
         const req = request({ socketPath: process.env.TASKMARKET_PUBLISH_SOCKET ?? "/run/taskmarket-live/publish.sock",
           method: "PUT", path: "/" + record.id, headers: { "Content-Length": Buffer.byteLength(payload) } }, res => {

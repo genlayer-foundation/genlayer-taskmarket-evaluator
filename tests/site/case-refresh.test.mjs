@@ -139,6 +139,20 @@ it("shows a verified external expiry refund without turning it into a jury rejec
   expect(JSON.stringify(list)).not.toMatch(/worker payout|rejected the delivery|Check Taskmarket for/);
 });
 
+it("links a large bounty's archived roster without losing decisions or polling a completed case",async()=>{
+  const m={...final,entryTx:hash("7"),rounds:[],score:97,decision:"2",deadline:456,result:{verdict:"approve",reasoning:"Meets the brief"},
+    history:[{decision:"1",status:"Undetermined",deadline:123},{decision:"2",status:"Finalized",deadline:456}]};
+  const {list,read}=await openCase({phase:"settled",bounty:{verdict:"approve"},milestones:[m]});
+  const text=JSON.stringify(list);
+  expect(text).toContain("roster and votes");
+  expect(text).toContain("https://scan.bradbury.genlayer.com/tx/"+m.tx);
+  expect(text).toContain("Observed decisions (2)");
+  expect(text).toContain("97/100");
+  expect(text.match(/Meets the brief/g)).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
 it("keeps polling immediately for incomplete jury history or a live decision",async()=>{
   const record={phase:"review",milestones:[{...final,juryStale:true}]};
   const {read}=await openCase(record);
