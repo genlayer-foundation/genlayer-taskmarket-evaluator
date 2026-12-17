@@ -358,6 +358,31 @@ describe("participant appeal notices", () => {
       expect(io.send).not.toHaveBeenCalled();
     } finally { db.close(); rmSync(folder,{recursive:true,force:true}); }
   });
+  it("keeps an expired jury selection separate from a Taskmarket refund without sending old notices",async()=>{
+    const db=new Journal(":memory:");
+    try {
+      const job:Job=JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+      job.agreement.mode="bounty";
+      job.bountyDeadline=100000;
+      job.judgments[0].entryTx=job.decision!.winningEntry=job.evidence!.submitTx;
+      delete job.evaluateTx;delete job.finalizeTx;
+      const units=job.agreement.rewardUnits, recipient=job.evidence!.requester;
+      job.settledOutsideCourt=true;
+      job.completedAt=job.updated;
+      job.settlement={...job.settlement!,recipient,kind:"refund",units,transfers:[{role:"buyer_refund",recipient,units}]};
+      const io={base:"https://court.example",now:Date.now,publish:vi.fn(async (_record:LiveCase)=>{}),
+        send:vi.fn(),id:vi.fn(),observe:vi.fn(),reasons:vi.fn()};
+      const notices=new CaseNotices(db,io);
+      await notices.update(job);
+      await notices.update(job);
+      expect(io.publish).toHaveBeenCalledOnce();
+      const record=io.publish.mock.calls[0][0];
+      expect(record.evaluatorVerdict).toBeUndefined();
+      expect(record.bounty).toMatchObject({verdict:"approve",winner:job.decision!.worker,winningEntry:job.evidence!.submitTx});
+      expect(record.settlement?.transfers).toEqual(job.settlement.transfers);
+      expect(io.send).not.toHaveBeenCalled();
+    } finally {db.close();}
+  });
   it("does not invite an appeal when Bradbury declines the quote despite a future deadline", async () => {
     const db = new Journal(":memory:");
     try {

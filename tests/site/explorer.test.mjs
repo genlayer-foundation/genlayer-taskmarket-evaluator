@@ -78,6 +78,36 @@ it("keeps the original unscored jury alongside a verified expiry refund",async()
   expect(card).not.toMatch(/Worker paid|paid the worker|rejected the delivery|Final jury score/);
 });
 
+it.each([false,true])("keeps the unpaid jury selection on a verified expiry refund (tie-break %s)",async tie=>{
+  const h=n=>"0x"+n.repeat(64), winner="0x"+"7".repeat(40);
+  const prize={rubric:"Write a checklist",priceUnits:"1500000"};
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:h("1"),brief:"Checklist",completedAt:"2026-12-17T02:29:31Z",settledBy:"taskmarket",verdict:"no_verdict",
+    winner,winningEntry:h("2"),settlementKind:"refund",settlementTx:h("4"),amountUnits:"1500000",
+    settlement:{tx:h("4"),transfers:[{role:"buyer_refund",recipient:"0x"+"5".repeat(40),units:"1500000"}]},
+    rulings:[{...prize,milestone:"Entry 1 · "+winner,entryTx:h("2"),tx:h("3"),result:"approve",reason:"Passed",score:100}]};
+  if(tie){
+    row.rankingProof="perfect-tiebreak";
+    row.rulings.push({...prize,milestone:"Entry 2",entryTx:h("6"),tx:h("7"),unscored:true});
+  }
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:"?verdict=no_verdict"});
+  vi.stubGlobal("setInterval",vi.fn());
+  const mismatch={...row,id:h("8"),winningEntry:h("9")};
+  vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({version:1,evaluations:[row,mismatch]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#records").childElementCount).toBe(1));
+  const card=JSON.stringify(roots.get("#records"));
+  expect(card).toContain("Buyer refunded on Taskmarket");
+  expect(card).toContain("Jury selection · "+winner);
+  expect(card).toContain("Selected entry · verify submission");
+  expect(card).toContain("Buyer refund · 1.5 OUSD");
+  expect(card).toContain(h("4"));
+  expect(card).not.toContain(mismatch.id);
+  expect(card).not.toMatch(/Worker paid|paid the worker|paid to the worker/);
+});
+
 it("handles the shared web and faucet notice without assuming a buyer declared web domains",async()=>{
   const row={network:"tempo-mainnet",venue:"taskmarket",id:"0x"+"7".repeat(64),
     reasonCode:"web",updatedAt:new Date().toISOString()};

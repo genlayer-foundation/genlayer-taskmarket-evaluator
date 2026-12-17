@@ -351,7 +351,9 @@ export async function requesterRejection(job: Job, timeoutTx: Hash, rejectionTx:
 }
 
 export function canCheckExternalPayment(job: Job) {
-  if (job.phase !== "review" || !job.evidence || job.decision || job.evaluateTx || job.scenario ||
+  // A local ranking may survive the cutoff even when Tempo never accepted the award.
+  const closedBounty = job.phase === "window_closed" && job.agreement.mode === "bounty";
+  if ((!closedBounty && (job.phase !== "review" || job.decision)) || !job.evidence || job.evaluateTx || job.scenario ||
       job.finalizeTx || job.settlement || job.requesterResolution || job.marketAppeal || job.nativeDispute ||
       job.agreement.evaluatorFeeBps !== 0) return false;
   const deadline = job.bountyDeadline;
@@ -383,7 +385,7 @@ const paymentReads = {state,receipt,finalizedHeight,expiry:locateBountyExpiry,
   }};
 
 // A TaskExpired refund is distinct from a rejection. Require the exact full
-// return to the original buyer, with no court decision, stake or project pool.
+// return to the original buyer, with no onchain verdict, stake or project pool.
 async function externalExpiry(job:Job, io:typeof paymentReads) {
   const e=job.evidence!;
   if (job.agreement.mode !== "bounty" || job.project || job.workerStake || e.chainId !== chainId ||
@@ -423,6 +425,9 @@ export async function externalSettlement(job: Job, lookup: (id: string) => Promi
   const tx = await lookup(job.id);
   if (!tx) return;
   if (tx === "expired") return externalExpiry(job,io);
+  // Closed rankings are eligible only for a proven expiry refund. Never use a
+  // worker payment to infer that a previously blocked selection was delivered.
+  if (job.phase === "window_closed") return;
   const [s, r, tip] = await Promise.all([io.state(job.id,"finalized"),io.receipt(tx),io.finalizedHeight()]);
   const bounty = job.agreement.mode === "bounty";
   if (s.task.id !== job.id || s.task.status !== 4 || s.task.mode !== (bounty ? bountyMode : claimMode) ||

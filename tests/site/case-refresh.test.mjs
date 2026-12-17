@@ -126,6 +126,18 @@ it("keeps the jury selection visible when Taskmarket closes the verdict window b
   const calls=read.mock.calls.length;
   await vi.advanceTimersByTimeAsync(30_000);
   expect(read).toHaveBeenCalledTimes(calls);
+  record.phase="settled";
+  delete record.evaluatorVerdict;
+  record.settlement={tx:hash("3"),transfers:[{role:"buyer_refund",recipient:"0x"+"4".repeat(40),units:"1500000"}]};
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(status.textContent).toBe("Buyer refunded on Taskmarket · No payment verdict");
+  const updated=JSON.stringify(list);
+  expect(updated).toContain("Jury decision · Approved");
+  expect(updated).toContain("Jury selection · "+winner);
+  expect(updated).toContain("Buyer refund · 1.5 OUSD");
+  expect(updated).not.toMatch(/Worker payment|will retry|Check Taskmarket for the current escrow/);
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(read).toHaveBeenCalledTimes(calls+1);
 });
 
 it("distinguishes a finalized evidence limitation from a rejection or an unpaid award",async()=>{

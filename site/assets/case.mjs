@@ -21,7 +21,7 @@ function render(data) {
   const outside = data.phase === "settled" && !data.evaluatorVerdict && !data.nativeDispute && !data.marketAppeal;
   const legs = data.settlement?.transfers;
   const outsidePayment = outside && legs?.some(leg => leg.role === "worker");
-  const expiryRefund = outside && data.bounty && !data.bounty.verdict && !data.bounty.winner && !data.bounty.winningEntry &&
+  const expiryRefund = outside && data.bounty &&
     validId(data.settlement?.tx) && legs?.length === 1 && legs[0].role === "buyer_refund";
   statusLine.textContent = expiryRefund ? "Buyer refunded on Taskmarket · " + juryLabels.no_verdict :
     outsidePayment ? "Worker paid on Taskmarket · " + (outcome ? juryLabels[outcome] : juryLabels.no_verdict) :
@@ -46,7 +46,7 @@ function render(data) {
   }
   if (stage === "awaiting_buyer") list.append(el("p", missedSubmissionText(data.submissionClosedAt)));
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
-  if (closed && outcome) list.append(el("p","Jury decision · " + juryLabels[outcome]));
+  if ((closed || expiryRefund) && outcome) list.append(el("p","Jury decision · " + juryLabels[outcome]));
   if (data.bounty?.winner) list.append(el("p","Jury selection · " + data.bounty.winner));
   if (closed) list.append(el("p","Taskmarket did not record an Internet Court verdict before the deadline. Check Taskmarket for the current escrow status."));
   else if (outcome === "evidence_limited" && data.phase === "review" && !data.settlement && !data.marketAppeal && !data.nativeDispute)
@@ -140,7 +140,11 @@ async function refresh() {
     connected = true; render(data);
     const juryComplete = data.milestones.every(m =>
       !m.tx || m.status === "Canceled" || (m.status === "Finalized" && (m.bradburyPhase !== 3 || linkedRoster(m) || (m.rounds?.length && !m.refreshPending && !m.juryStale))));
-    if (juryComplete && ["settled","expired","cancelled","window_closed"].includes(record.phase)) return;
+    if (juryComplete && ["settled","expired","cancelled"].includes(record.phase)) return;
+    if (juryComplete && record.phase === "window_closed") {
+      if (record.bounty && record.milestones.some(m => m.entryTx)) setTimeout(recheckHold, 300_000);
+      return;
+    }
     // A held bounty can still receive a Taskmarket receipt after the displayed cutoff.
     if (juryComplete && record.phase === "review") {
       setTimeout(recheckHold, 30_000);

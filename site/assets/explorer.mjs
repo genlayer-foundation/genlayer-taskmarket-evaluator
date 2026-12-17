@@ -54,6 +54,20 @@ function validIdentity(row) {
     typeof row.id === "string" && transaction.test(row.id);
 }
 
+// A selection survives expiry, but the only transfer on an expired bounty
+// is the buyer's refund. Match the selection to its approved entry.
+function validRefundSelection(row) {
+  if (row.winner === undefined && row.winningEntry === undefined) return row.rankingProof === undefined;
+  if (!/^0x[0-9a-f]{40}$/.test(row.winner) || !transaction.test(row.winningEntry) ||
+      row.verdict !== "no_verdict" || !Array.isArray(row.rulings)) return false;
+  const matches = row.rulings.filter(r => r?.entryTx === row.winningEntry);
+  const entry = matches[0];
+  return matches.length === 1 && entry.result === "approve" && entry.priceUnits === row.amountUnits &&
+    Number.isInteger(entry.score) && entry.score >= 70 && entry.score <= 100 &&
+    (row.rankingProof === undefined || (row.rankingProof === "perfect-tiebreak" && entry.score === 100)) &&
+    typeof entry.milestone === "string" && entry.milestone.endsWith(" · " + row.winner);
+}
+
 function validRecord(row, group) {
   if (!validIdentity(row) || row.reasonCode !== undefined || typeof row.brief !== "string" ||
       !(row.rulingNetwork === "bradbury-testnet" || (row.network === "tempo-testnet" && row.rulingNetwork === undefined))) return false;
@@ -65,7 +79,7 @@ function validRecord(row, group) {
           !["error","needs_review","no_verdict"].includes(row.verdict)) return false;
       if (row.settlementKind === "refund") {
         const legs = row.settlement?.transfers;
-        if (row.mode !== "bounty" || row.winner || row.winningEntry || row.marketAppeal || row.nativeDispute ||
+        if (row.mode !== "bounty" || !validRefundSelection(row) || row.marketAppeal || row.nativeDispute ||
             !Array.isArray(legs) || legs.length !== 1 || legs[0]?.role !== "buyer_refund" ||
             legs[0].units !== row.amountUnits || !/^0x[0-9a-f]{40}$/.test(legs[0].recipient)) return false;
       }
@@ -92,7 +106,8 @@ function validRecord(row, group) {
     // The jury can finish ranking before a Taskmarket payout gate blocks delivery.
     // A closed window retains its ranking proof and has no payment verdict.
     if (m.unscored === true) return row.mode === "bounty" && row.rankingProof === "perfect-tiebreak" &&
-      (row.verdict === "approve" || group === "closed") && transaction.test(row.winningEntry) && transaction.test(m.entryTx) &&
+      (row.verdict === "approve" || group === "closed" || (row.settledBy === "taskmarket" && row.settlementKind === "refund")) &&
+      transaction.test(row.winningEntry) && transaction.test(m.entryTx) &&
       transaction.test(m.tx) && m.score === undefined && m.result === undefined;
     if ((active || group === "closed" || row.settledBy === "taskmarket") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
     return transaction.test(m.tx) && typeof m.reason === "string" && ["approve","reject","needs_review","error"].includes(m.result);

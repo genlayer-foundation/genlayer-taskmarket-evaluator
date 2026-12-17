@@ -285,6 +285,8 @@ export class CaseNotices {
     const archive = legacy && (job.judgments.every(j => !j.bradburyPhase) ||
       Boolean(this.journal.db.prepare("SELECT 1 FROM archived_case_backfills WHERE task=?").get(job.id)));
     const settlement=publicSettlement(job);
+    // Keep an undelivered selection on the bounty, separate from the marketplace receipt.
+    const evaluatorVerdict = job.settledOutsideCourt ? undefined : job.decision?.verdict;
     const projectFunding=job.project && {projectId:job.project.id,tx:job.project.fundingTx};
     if (job.evidence && ["settled","disputed","review"].includes(job.phase)) {
       if (!previous && !pending && !archive && !settlement && !job.nativeDispute) return;
@@ -299,7 +301,7 @@ export class CaseNotices {
         return m.status === "Canceled" || (m.status === "Finalized" &&
           (!m.result || recipients.every(w => this.handled(job.id, "final:" + m.tx, w))));
       });
-      if (!pending && previous?.phase === job.phase && previous.evaluatorVerdict === job.decision?.verdict && complete && JSON.stringify(previous.settlement) === JSON.stringify(settlement) &&
+      if (!pending && previous?.phase === job.phase && previous.evaluatorVerdict === evaluatorVerdict && complete && JSON.stringify(previous.settlement) === JSON.stringify(settlement) &&
           JSON.stringify(previous.nativeDispute) === JSON.stringify(job.nativeDispute) &&
           JSON.stringify(previous.marketAppeal) === JSON.stringify(job.marketAppeal) &&
           JSON.stringify(previous.projectFunding) === JSON.stringify(projectFunding)) return;
@@ -325,7 +327,7 @@ export class CaseNotices {
       milestone: m.id, webDomains: faucetDomains ?? m.webDomains,
       status: beforeJuryStatus(job),
     }));
-    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: publicCasePhase(job), submissionClosedAt, evaluatorVerdict:job.decision?.verdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
+    const record: LiveCase = { id: job.id, network: settlementNetwork, phase: publicCasePhase(job), submissionClosedAt, evaluatorVerdict, milestones, settlement, projectFunding, nativeDispute:job.nativeDispute, marketAppeal:job.marketAppeal,
       ...(job.agreement.mode === "bounty" && {bounty:{deadline:job.bountyDeadline, verdict:job.decision?.verdict,
         winningEntry:job.decision?.winningEntry, winner:job.decision?.verdict === "approve" ? job.decision.worker : undefined}}) };
     const body = JSON.stringify(record);

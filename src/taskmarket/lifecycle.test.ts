@@ -94,6 +94,41 @@ describe("Taskmarket payments after evaluator removal",()=>{
     expect(save).toHaveBeenCalledTimes(1);expect(check).toHaveBeenCalledTimes(1);
     expect(relay).not.toHaveBeenCalled();expect(judge).not.toHaveBeenCalled();
   });
+  it("reconciles an expiry after the window closed without erasing the jury selection or resending the award",async()=>{
+    const {j,io,lookup,r}=expired();
+    j.phase="window_closed";
+    j.decision={verdict:"approve",worker,winningEntry:j.bountyEntries![1].submitTx,
+      awardUnits:"1000000",score:1000,confidence:950,evidenceHash:digest("selection")};
+    const original=structuredClone(j);
+    const check=vi.fn((job:Job)=>externalSettlement(job,lookup,io));
+    const relay=vi.fn(),judge=vi.fn(),save=vi.fn();
+    const ports={externalSettlement:check,relay,judge} as unknown as Ports;
+    await advanceJobs([j],ports,save);
+    expect(j).toMatchObject({phase:"settled",settledOutsideCourt:true,decision:original.decision,
+      judgments:original.judgments,bountyEntries:original.bountyEntries,
+      settlement:{tx:r.transactionHash,kind:"refund",transfers:[{role:"buyer_refund",recipient:buyer,units:"1000000"}]}});
+    expect(j.evaluateTx).toBeUndefined();
+    await advanceJobs([j],ports,save);
+    expect(check).toHaveBeenCalledOnce();expect(save).toHaveBeenCalledOnce();
+    expect(relay).not.toHaveBeenCalled();expect(judge).not.toHaveBeenCalled();
+  });
+  it("only observes proven refunds in closed windows, never a worker payment, active appeal or pending verdict",async()=>{
+    const paid=example();
+    paid.j.phase="window_closed";
+    expect(await externalSettlement(paid.j,paid.lookup,paid.io)).toBeUndefined();
+    for (const change of [
+      ({j})=>{delete j.agreement.mode;},({j})=>{j.bountyDeadline=Date.now()+60000;},
+      ({j})=>{j.evaluateTx=digest("pending");},({j})=>{j.finalizeTx=digest("pending");},
+      ({j})=>{j.marketAppeal={} as Job["marketAppeal"];},({j})=>{j.nativeDispute={} as Job["nativeDispute"];},
+      ({s})=>{s.verdict.issued=true;},({s})=>{s.config.evaluator=evaluator;},
+      ({r})=>{r.logs[2]=transfer(worker,1000000n);},({block})=>{block.timestamp=100n;}
+    ] as Array<(e:ReturnType<typeof expired>)=>void>) {
+      const e=expired();
+      e.j.phase="window_closed";
+      change(e);
+      expect(await externalSettlement(e.j,e.lookup,e.io)).toBeUndefined();
+    }
+  });
   it("does not infer a refund from the index, an incomplete receipt, or unrelated transfers",async()=>{
     for (const change of [
       ({j})=>{delete j.agreement.mode;},({j})=>{j.project={} as Job["project"];},
