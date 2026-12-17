@@ -117,9 +117,10 @@ const fileSchema = z.object({
   keccak256Hash: hash,
   displayOrder: z.number().int(),
 });
+const artifactLimit = z.object({ artifacts: z.array(z.unknown()).max(12) });
 const manifestSchema = z.object({
   version: z.literal("taskmarket-artifacts-v1"),
-  artifacts: z.array(fileSchema).min(1).max(12),
+  artifacts: z.array(fileSchema).min(1),
 });
 const v2Item = z.discriminatedUnion("kind", [
   fileSchema.extend({ kind: z.literal("file"), role: z.string(), mediaKind: z.string() }),
@@ -139,7 +140,7 @@ const v2Item = z.discriminatedUnion("kind", [
 ]);
 const v2Manifest = z.object({
   version: z.literal("taskmarket-artifacts-v2"),
-  artifacts: z.array(v2Item).min(1).max(12),
+  artifacts: z.array(v2Item).min(1),
 });
 
 // The v2 manifest commits to link metadata and separate capture files.
@@ -252,6 +253,10 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   if (keccak256(raw) !== source.deliverable) throw new Review("Manifest differs from Tempo commitment");
   const manifest = textDecoder.decode(raw);
   const parsed = JSON.parse(manifest);
+  // A verified, byte-bounded bounty manifest may already prove a size or
+  // format violation. Check the entire index before isolating that entry.
+  const limit = artifactLimit.safeParse(parsed);
+  if (!limit.success && job.agreement.mode !== "bounty") throw limit.error;
   const v2 = (job.agreement.mode === "bounty" || !!job.imagePolicy) && parsed?.version === "taskmarket-artifacts-v2";
   if (!v2 && sub.artifacts.some(a => a.kind === "web_link"))
     throw new Error("Unsupported web link in submission index");
@@ -305,6 +310,8 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   if (!entryIssue && overTextLimit) entryIssue = bountyEntryIssues.size;
   // Size and media are committed in the manifest. Encoding must be determined from verified bytes.
   if (entryIssue) return {...evidence, files:[], entryIssue};
+  // Count alone never disqualifies an entry or authorizes extra downloads.
+  if (!limit.success) throw limit.error;
   // Keep unsupported link evidence retryable. Never send partial evidence to a jury.
   if (items?.some(a => a.kind === "web_link"))
     throw new Error("Submission contains an unsupported standalone web link");

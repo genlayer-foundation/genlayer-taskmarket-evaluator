@@ -85,6 +85,32 @@ function publicData(tamper: "none" | "manifest" | "file" | "terms" | "index" | "
   );
   return { source, submitTx, contents };
 }
+function bundle(version: 1 | 2, kind: "size" | "media" | "text", mode: "claim" | "bounty" = "bounty", truncate = false) {
+  const job = {id,agreement:{...agreement,mode}} as Job;
+  const small = publicData("none",taskDescription(job.agreement),mode);
+  const original = fetch;
+  const files = Array.from({length:18},(_,i) => ({
+    ...(version === 2 && {kind:"file",role:"attachment",mediaKind:"text"}),
+    displayOrder:i, fileName:"part-" + i + ".md", mimeType:kind === "media" && i === 17 ? "application/zip" : "text/markdown",
+    sizeBytes:kind === "size" ? 3000 : 10, keccak256Hash:digest("part" + i), sha256Hash:digest("sha" + i)
+  }));
+  const manifest = JSON.stringify({version:"taskmarket-artifacts-v" + version,artifacts:files});
+  const index = files.map((item,i)=>({...item,id:artifact.slice(0,-2) + String(i).padStart(2,"0")}));
+  if (truncate) index.pop();
+  const large = {id:"13e720cb-ca65-492f-aa31-15548bcdba0c",taskId:id,workerAddress:worker,
+    rejectedAt:null, submitTxHash:digest("large bundle"),deliverableHash:digest(manifest),artifacts:index};
+  vi.stubGlobal("fetch",vi.fn(async (url:URL) => {
+    if (url.pathname.endsWith("/submissions")) {
+      const others = mode === "bounty" ? await (await original(url)).json() : [];
+      return Response.json([large,...others]);
+    }
+    if (url.pathname.endsWith(large.id + "/manifest")) return new Response(manifest);
+    return original(url);
+  }));
+  const verify = vi.fn(async(tx:string) => tx === large.submitTxHash ? 33n : 34n);
+  return {large,small,verify,collect:()=>collectBounty(job,requester,evaluator,2n,verify,async()=>false),
+    claim:()=>collectEvidence(job,{...small.source,deliverable:large.deliverableHash},verify)};
+}
 function capturedLink(change: "none" | "small" | "linkOnly" | "fileOnly" | "link" | "capture" |
   "missing" | "duplicate" | "hash" | "size" | "manifest" | "version" | "noHash" = "none", mode = "bounty") {
   const job = {id,agreement: {...agreement,mode}} as Job;
@@ -236,6 +262,21 @@ describe("public evidence", () => {
     expect(entry.files[0].text).toBe(f.contents);
     rejected.mockResolvedValue(true);
     await expect(collectBounty(job,requester,evaluator,1n,verify,rejected)).rejects.toThrow("Ineligible");
+  });
+  it.each([1,2] as const)("checks all v%i manifest items for existing bounty exclusions before the download limit", async version => {
+    for (const reason of ["size","media"] as const) {
+      const f = bundle(version,reason);
+      const [oversized,valid] = await f.collect();
+      expect(f.verify).toHaveBeenCalledWith(f.large.submitTxHash,worker,f.large.deliverableHash);
+      expect(oversized).toMatchObject({files:[],entryIssue:bountyEntryIssues[reason]});
+      expect(digest(oversized.manifest)).toBe(f.large.deliverableHash);
+      expect(valid.files[0].text).toBe(f.small.contents);
+    }
+    await expect(bundle(version,"size","bounty",true).collect()).rejects.toBeInstanceOf(Review);
+    await expect(bundle(version,"text").collect()).rejects.toThrow("at most 12");
+  });
+  it("keeps the original artifact limit for claims", async () => {
+    await expect(bundle(1,"size","claim").claim()).rejects.toThrow("at most 12");
   });
   it.each(["size", "media", "encoding"] as const)("records verified %s failures against the entry", async issue => {
     const bounty = {...agreement, mode:"bounty" as const};
