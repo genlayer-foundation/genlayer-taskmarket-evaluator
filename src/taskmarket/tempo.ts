@@ -379,6 +379,14 @@ export async function locateBountyExpiry(id:Hash, fromBlock:bigint, toBlock:bigi
 }
 
 const paymentReads = {state,receipt,finalizedHeight,expiry:locateBountyExpiry,
+  priorEvaluator:async (id:Hash, blockNumber:bigint) => {
+    const ctx = {...at,args:[id],blockNumber} as const;
+    const [config,verdict] = await Promise.all([
+      client.readContract({...ctx,functionName:"getTaskEvaluatorConfig"}),
+      client.readContract({...ctx,functionName:"getTaskVerdict"}),
+    ]);
+    return {evaluator:config.evaluator,issued:verdict.issued};
+  },
   block:async (blockNumber:bigint) => {
     const {hash,timestamp} = await client.getBlock({blockNumber});
     return {hash,timestamp};
@@ -425,9 +433,6 @@ export async function externalSettlement(job: Job, lookup: (id: string) => Promi
   const tx = await lookup(job.id);
   if (!tx) return;
   if (tx === "expired") return externalExpiry(job,io);
-  // Closed rankings are eligible only for a proven expiry refund. Never use a
-  // worker payment to infer that a previously blocked selection was delivered.
-  if (job.phase === "window_closed") return;
   const [s, r, tip] = await Promise.all([io.state(job.id,"finalized"),io.receipt(tx),io.finalizedHeight()]);
   const bounty = job.agreement.mode === "bounty";
   if (s.task.id !== job.id || s.task.status !== 4 || s.task.mode !== (bounty ? bountyMode : claimMode) ||
@@ -444,6 +449,13 @@ export async function externalSettlement(job: Job, lookup: (id: string) => Promi
   const paidAt = Number(block.timestamp)*1000;
   // The post-payment Taskmarket clock may have reset. Preserve the enrolled cutoff.
   if (block.hash !== r.blockHash || (bounty && paidAt <= job.bountyDeadline!)) return;
+  if (job.phase === "window_closed") {
+    // A locally selected winner can differ from the paid entrant. Establish
+    // that the evaluator was already removed before the payment block.
+    if (r.blockNumber <= 0n || job.project || s.project || job.workerStake) return;
+    const prior = await io.priorEvaluator(job.id,r.blockNumber-1n);
+    if (prior.evaluator !== zeroAddress || prior.issued) return;
+  }
   const settlement = await verifyMinedSettlement(job,r,{verdict:"approve",feeToEvaluator:false,
     awards:[{worker,amount:BigInt(job.agreement.rewardUnits),rank:1}]});
   return {settlement, completedAt:new Date(paidAt).toISOString()};

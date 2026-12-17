@@ -108,6 +108,34 @@ it.each([false,true])("keeps the unpaid jury selection on a verified expiry refu
   expect(card).not.toMatch(/Worker paid|paid the worker|paid to the worker/);
 });
 
+it.each([false,true])("verifies the paid entrant independently of a closed jury ranking (same worker %s)",async same=>{
+  const h=n=>"0x"+n.repeat(64), winner="0x"+"7".repeat(40), other="0x"+"8".repeat(40), recipient=same?winner:other;
+  const prize={rubric:"Write a summary",priceUnits:"1000000"};
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:h("1"),brief:"Summary",completedAt:"2026-12-17T07:51:38Z",settledBy:"taskmarket",verdict:"no_verdict",
+    winner,winningEntry:h("2"),rankingProof:"perfect-tiebreak",settlementKind:"payment",settlementTx:h("4"),amountUnits:"1000000",
+    settlement:{tx:h("4"),transfers:[{role:"worker",recipient,units:"1000000"}]},
+    rulings:[{...prize,milestone:"Entry 1 · "+winner,entryTx:h("2"),tx:h("3"),result:"approve",reason:"Passed",score:100},
+      {...prize,milestone:"Entry 2",entryTx:h("6"),tx:h("7"),unscored:true},
+      {...prize,milestone:"Entry 3 · "+other,entryTx:h("8"),tx:h("9"),result:"approve",reason:"Passed",score:100}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:"?verdict=no_verdict"});
+  vi.stubGlobal("setInterval",vi.fn());
+  const invalid=[{winningEntry:h("8")},{amountUnits:"500000"},{marketAppeal:{}},
+    {settlement:{tx:h("4"),transfers:[{role:"worker",recipient:"0x"+"9".repeat(40),units:"1000000"}]}}]
+    .map((changes,i)=>({...row,...changes,id:h(String(i+2))}));
+  vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({version:1,evaluations:[row,...invalid]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#records").childElementCount).toBe(1));
+  const card=JSON.stringify(roots.get("#records"));
+  expect(card).toContain("Worker paid on Taskmarket");
+  expect(card).toContain("Jury selection · "+winner);
+  expect(card).toContain("Worker payment · 1 OUSD · "+recipient);
+  expect(card).toContain("Internet Court issued no payment verdict");
+  expect(card.includes("Taskmarket paid a different entrant")).toBe(!same);
+});
+
 it("handles the shared web and faucet notice without assuming a buyer declared web domains",async()=>{
   const row={network:"tempo-mainnet",venue:"taskmarket",id:"0x"+"7".repeat(64),
     reasonCode:"web",updatedAt:new Date().toISOString()};

@@ -20,11 +20,12 @@ function render(data) {
   const decisionLabel = data.milestones.length && data.milestones.every(m => m.entryIssue) ? "Bounty eligibility decision" : "Final jury decision";
   const outside = data.phase === "settled" && !data.evaluatorVerdict && !data.nativeDispute && !data.marketAppeal;
   const legs = data.settlement?.transfers;
-  const outsidePayment = outside && legs?.some(leg => leg.role === "worker");
+  const outsidePayment = outside && legs?.find(leg => leg.role === "worker");
+  const outsideAward = outsidePayment && data.bounty;
   const expiryRefund = outside && data.bounty &&
     validId(data.settlement?.tx) && legs?.length === 1 && legs[0].role === "buyer_refund";
   statusLine.textContent = expiryRefund ? "Buyer refunded on Taskmarket · " + juryLabels.no_verdict :
-    outsidePayment ? "Worker paid on Taskmarket · " + (outcome ? juryLabels[outcome] : juryLabels.no_verdict) :
+    outsidePayment ? "Worker paid on Taskmarket · " + (outcome && !outsideAward ? juryLabels[outcome] : juryLabels.no_verdict) :
     closed ? juryLabels.window_closed :
     outcome ? decisionLabel + " · " + juryLabels[outcome] : juryLabels[stage];
   const content = JSON.stringify(data);
@@ -46,8 +47,10 @@ function render(data) {
   }
   if (stage === "awaiting_buyer") list.append(el("p", missedSubmissionText(data.submissionClosedAt)));
   if (data.bounty?.deadline) list.append(el("p","Taskmarket evaluator deadline · " + new Date(data.bounty.deadline).toUTCString()));
-  if ((closed || expiryRefund) && outcome) list.append(el("p","Jury decision · " + juryLabels[outcome]));
+  if ((closed || expiryRefund || outsideAward) && outcome) list.append(el("p","Jury decision · " + juryLabels[outcome]));
   if (data.bounty?.winner) list.append(el("p","Jury selection · " + data.bounty.winner));
+  if (outsideAward && data.bounty.winner && data.bounty.winner !== outsidePayment.recipient)
+    list.append(el("p","Taskmarket paid a different entrant after the evaluator was removed."));
   if (closed) list.append(el("p","Taskmarket did not record an Internet Court verdict before the deadline. Check Taskmarket for the current escrow status."));
   else if (outcome === "evidence_limited" && data.phase === "review" && !data.settlement && !data.marketAppeal && !data.nativeDispute)
     list.append(el("p","Internet Court issued no payment verdict. Check the task on Taskmarket for the current escrow status and available actions."));
@@ -104,6 +107,8 @@ function render(data) {
   }
   if (expiryRefund) {
     list.append(el("p","Taskmarket refunded the buyer after the bounty expired. Internet Court issued no payment verdict."));
+  } else if (outsideAward) {
+    list.append(el("p","Internet Court issued no payment verdict. The receipt shows who Taskmarket paid."));
   } else if (outsidePayment) {
     list.append(el("p","Tempo confirms the worker payout. The receipt lists the reward and any returned stake."));
   } else if (data.phase === "settled" && outcome === "needs_review")

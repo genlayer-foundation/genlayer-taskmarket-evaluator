@@ -45,10 +45,12 @@ describe("Taskmarket payments after evaluator removal",()=>{
       logs:[done,transfer(worker,1000000n)]} as unknown as TransactionReceipt;
     const s={task:{id,mode:bountyMode,status:4,worker,requester:buyer},config:{evaluator:zeroAddress},verdict:{issued:false}} as unknown as MarketState;
     const block={timestamp:101n,hash:r.blockHash};
+    const before={evaluator:zeroAddress as Address,issued:false};
     const io={state:vi.fn(async()=>s),receipt:vi.fn(async()=>r),finalizedHeight:vi.fn(async()=>20n),block:vi.fn(async()=>block),
+      priorEvaluator:vi.fn(async()=>before),
       expiry:vi.fn(async()=>undefined)};
     const lookup=vi.fn(async()=>r.transactionHash);
-    return {j,r,s,io,block,lookup};
+    return {j,r,s,io,block,lookup,before};
   }
   function expired() {
     const e=example();
@@ -112,10 +114,40 @@ describe("Taskmarket payments after evaluator removal",()=>{
     expect(check).toHaveBeenCalledOnce();expect(save).toHaveBeenCalledOnce();
     expect(relay).not.toHaveBeenCalled();expect(judge).not.toHaveBeenCalled();
   });
-  it("only observes proven refunds in closed windows, never a worker payment, active appeal or pending verdict",async()=>{
-    const paid=example();
-    paid.j.phase="window_closed";
-    expect(await externalSettlement(paid.j,paid.lookup,paid.io)).toBeUndefined();
+  it("keeps a closed ranking separate from Taskmarket paying a different entrant after removal",async()=>{
+    const {j,io,lookup,r}=example();
+    j.phase="window_closed";
+    j.decision={verdict:"approve",worker:pool,winningEntry:j.bountyEntries![0].submitTx,
+      awardUnits:"1000000",score:1000,confidence:950,evidenceHash:digest("selection"),rankingProof:"perfect-tiebreak"};
+    const original=structuredClone(j);
+    const check=vi.fn((job:Job)=>externalSettlement(job,lookup,io));
+    const relay=vi.fn(),judge=vi.fn(),save=vi.fn();
+    const ports={externalSettlement:check,relay,judge} as unknown as Ports;
+    await advanceJobs([j],ports,save);
+    expect(j).toMatchObject({phase:"settled",settledOutsideCourt:true,decision:original.decision,
+      judgments:original.judgments,bountyEntries:original.bountyEntries,
+      settlement:{tx:r.transactionHash,kind:"payment",transfers:[{role:"worker",recipient:worker,units:"1000000"}]}});
+    expect(j.evaluateTx).toBeUndefined();
+    expect(io.priorEvaluator).toHaveBeenCalledWith(id,19n);
+    await advanceJobs([j],ports,save);
+    expect(check).toHaveBeenCalledOnce();expect(save).toHaveBeenCalledOnce();
+    expect(relay).not.toHaveBeenCalled();expect(judge).not.toHaveBeenCalled();
+  });
+  it("requires prior removal and a canonical payment to a recorded entrant after the cutoff",async()=>{
+    for (const change of [
+      ({before})=>{before.evaluator=evaluator;},({before})=>{before.issued=true;},
+      ({s})=>{s.verdict.issued=true;},({s})=>{s.config.evaluator=evaluator;},({s})=>{s.task.worker=buyer;},
+      ({j})=>{j.judgments.pop();},({j})=>{j.bountyEntries!.pop();},({j})=>{j.evaluateTx=digest("pending");},
+      ({j})=>{j.marketAppeal={} as Job["marketAppeal"];},({j})=>{j.nativeDispute={} as Job["nativeDispute"];},
+      ({r})=>{r.blockNumber=21n;},({block})=>{block.timestamp=100n;},({block})=>{block.hash=digest("fork");},
+    ] as Array<(e:ReturnType<typeof example>)=>void>) {
+      const e=example();change(e);e.j.phase="window_closed";
+      expect(await externalSettlement(e.j,e.lookup,e.io)).toBeUndefined();
+    }
+    const e=example();e.j.phase="window_closed";e.r.logs[1]=transfer(pool,1000000n);
+    await expect(externalSettlement(e.j,e.lookup,e.io)).rejects.toThrow(/OUSD receipt/);
+  });
+  it("only observes proven refunds in closed windows without an active appeal or pending verdict",async()=>{
     for (const change of [
       ({j})=>{delete j.agreement.mode;},({j})=>{j.bountyDeadline=Date.now()+60000;},
       ({j})=>{j.evaluateTx=digest("pending");},({j})=>{j.finalizeTx=digest("pending");},

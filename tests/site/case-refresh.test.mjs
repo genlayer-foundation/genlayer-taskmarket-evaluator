@@ -148,6 +148,21 @@ it("distinguishes a finalized evidence limitation from a rejection or an unpaid 
   expect(JSON.stringify(list)).not.toMatch(/Verified transfers|will retry/);
 });
 
+it("identifies a different recipient when Taskmarket pays after a jury selection timed out",async()=>{
+  const winner="0x"+"7".repeat(40), paid="0x"+"8".repeat(40);
+  const record={phase:"settled",bounty:{verdict:"approve",winner,winningEntry:hash("6")},
+    milestones:[{...final,entryTx:hash("6"),score:100,result:{verdict:"approve",reasoning:"Meets the brief"}}],
+    settlement:{tx:hash("3"),transfers:[{role:"worker",recipient:paid,units:"1000000"}]}};
+  const {status,list}=await openCase(record);
+  expect(status.textContent).toBe("Worker paid on Taskmarket · No payment verdict");
+  const text=JSON.stringify(list);
+  expect(text).toContain("Jury decision · Approved");
+  expect(text).toContain("Jury selection · "+winner);
+  expect(text).toContain("Taskmarket paid a different entrant");
+  expect(text).toContain("Worker payment · 1 OUSD · "+paid);
+  expect(text).not.toMatch(/will retry|Check Taskmarket for the current escrow/);
+});
+
 it("shows a verified external expiry refund without turning it into a jury rejection",async()=>{
   const record={phase:"settled",bounty:{deadline:Date.now()-1},milestones:[final],
     settlement:{tx:hash("3"),transfers:[{role:"buyer_refund",recipient:"0x"+"4".repeat(40),units:"2000000"}]}};

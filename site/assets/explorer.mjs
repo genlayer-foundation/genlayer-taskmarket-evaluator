@@ -54,9 +54,9 @@ function validIdentity(row) {
     typeof row.id === "string" && transaction.test(row.id);
 }
 
-// A selection survives expiry, but the only transfer on an expired bounty
-// is the buyer's refund. Match the selection to its approved entry.
-function validRefundSelection(row) {
+// A local selection survives a missed verdict window. Verify it against
+// the approved entry independently of where Taskmarket sent the funds.
+function validExternalSelection(row) {
   if (row.winner === undefined && row.winningEntry === undefined) return row.rankingProof === undefined;
   if (!/^0x[0-9a-f]{40}$/.test(row.winner) || !transaction.test(row.winningEntry) ||
       row.verdict !== "no_verdict" || !Array.isArray(row.rulings)) return false;
@@ -77,11 +77,15 @@ function validRecord(row, group) {
     if (row.settledBy === "taskmarket") {
       if (row.settlement?.tx !== row.settlementTx ||
           !["error","needs_review","no_verdict"].includes(row.verdict)) return false;
-      if (row.settlementKind === "refund") {
+      if (row.settlementKind === "refund" || row.mode === "bounty") {
         const legs = row.settlement?.transfers;
-        if (row.mode !== "bounty" || !validRefundSelection(row) || row.marketAppeal || row.nativeDispute ||
-            !Array.isArray(legs) || legs.length !== 1 || legs[0]?.role !== "buyer_refund" ||
+        const refund = row.settlementKind === "refund";
+        if (row.mode !== "bounty" || !validExternalSelection(row) || row.marketAppeal || row.nativeDispute ||
+            !Array.isArray(legs) || legs.length !== 1 || legs[0]?.role !== (refund ? "buyer_refund" : "worker") ||
             legs[0].units !== row.amountUnits || !/^0x[0-9a-f]{40}$/.test(legs[0].recipient)) return false;
+        if (!refund && (!Array.isArray(row.rulings) || !row.rulings.some(r =>
+          transaction.test(r?.entryTx) && r.priceUnits === legs[0].units &&
+          typeof r.milestone === "string" && r.milestone.endsWith(" · " + legs[0].recipient)))) return false;
       }
     } else if (row.settledBy !== undefined && (row.settledBy !== "requester" || row.verdict !== "needs_review" ||
         row.settlementKind !== "refund" || !units.test(row.workerFeeUnits) || !transaction.test(row.timeoutTx))) return false;
@@ -106,7 +110,7 @@ function validRecord(row, group) {
     // The jury can finish ranking before a Taskmarket payout gate blocks delivery.
     // A closed window retains its ranking proof and has no payment verdict.
     if (m.unscored === true) return row.mode === "bounty" && row.rankingProof === "perfect-tiebreak" &&
-      (row.verdict === "approve" || group === "closed" || (row.settledBy === "taskmarket" && row.settlementKind === "refund")) &&
+      (row.verdict === "approve" || group === "closed" || (settled && row.settledBy === "taskmarket")) &&
       transaction.test(row.winningEntry) && transaction.test(m.entryTx) &&
       transaction.test(m.tx) && m.score === undefined && m.result === undefined;
     if ((active || group === "closed" || row.settledBy === "taskmarket") && m.result === undefined) return m.tx === undefined || transaction.test(m.tx);
@@ -225,8 +229,11 @@ function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedA
   detail.append(items, link("Task on Taskmarket", network.task + row.id));
   if (row.settledBy === "taskmarket") {
     const amount = money(row.amountUnits, network.token);
+    const different = row.mode === "bounty" && row.winner && row.settlementKind === "payment" &&
+      row.settlement.transfers[0].recipient !== row.winner;
     card.append(element("p", (row.settlementKind === "refund"
       ? "Taskmarket refunded " + amount + " to the buyer after the bounty expired."
+      : different ? "Taskmarket paid a different entrant " + amount + " after the evaluator was removed."
       : "Taskmarket paid the worker " + amount + " after the evaluator was removed.") +
       " Internet Court issued no payment verdict."));
   } else if (row.settledBy === "requester") {
