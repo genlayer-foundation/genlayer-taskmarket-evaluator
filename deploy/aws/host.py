@@ -335,7 +335,9 @@ def receipt_feed(database, chain=42431):
             closed.append(dict(row, phase=job["phase"], updatedAt=job["updated"], rewardUnits=job["agreement"]["rewardUnits"]))
         elif job["phase"] == "settled" and job.get("settledOutsideCourt") and row.get("settlement"):
             receipt = job["settlement"]
-            outcomes = {r.get("result") for r in row["rulings"]}
+            # Bounty entries are separate submissions. Their individual failures
+            # cannot supply a payment verdict for a prize settled by Taskmarket.
+            outcomes = set() if row.get("mode") == "bounty" else {r.get("result") for r in row["rulings"]}
             verdict = "error" if "error" in outcomes else "needs_review" if "needs_review" in outcomes else "no_verdict"
             evaluations.append(dict(row, completedAt=job["completedAt"], verdict=verdict,
                                     settledBy="taskmarket", settlementKind=receipt["kind"],

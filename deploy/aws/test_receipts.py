@@ -248,6 +248,28 @@ class PublicReceiptsTest(unittest.TestCase):
         self.assertNotIn("score", row["rulings"][1])
         self.assertNotIn("result", row["rulings"][1])
 
+    def test_external_bounty_settlement_keeps_entry_issues_off_the_payment_verdict(self):
+        for kind, role in (("payment", "worker"), ("refund", "buyer_refund")):
+            for result in ("error", "needs_review"):
+                with self.subTest(kind=kind, result=result):
+                    job = copy.deepcopy(self.job)
+                    job.pop("decision")
+                    job["agreement"]["mode"] = "bounty"
+                    job["completedAt"] = job["updated"]
+                    job["settledOutsideCourt"] = True
+                    receipt = job["settlement"]
+                    receipt.update(kind=kind, transfers=[{"role": role, "recipient": "0x"+"9"*40, "units": receipt["units"]}])
+                    job["judgments"] = [
+                        dict(job["judgments"][0], milestone="Entry 1", entryTx="0x"+"1"*64),
+                        {"milestone":"Entry 2", "entryTx":"0x"+"2"*64, "tx":"0x"+"3"*64,
+                         "result":{"verdict":result, "reasoning":"Page unavailable"}}]
+                    self.db.execute("DELETE FROM jobs")
+                    self.save("external", job)
+                    row, = host.receipt_feed(self.db)["evaluations"]
+                    self.assertEqual(row["verdict"], "no_verdict")
+                    self.assertEqual(row["rulings"][1]["result"], result)
+                    self.assertEqual(row["settlement"]["transfers"], receipt["transfers"])
+
     def test_expiry_refund_preserves_jury_history_without_a_rejection(self):
         job = self.job
         job.pop("decision")

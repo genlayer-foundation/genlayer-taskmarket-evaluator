@@ -54,6 +54,32 @@ it("distinguishes a failed jury's placeholder zero from a verified zero on a rej
   expect(entries[3]).toContain("Final jury score · 95/100");
 });
 
+it.each(["error","needs_review"])("keeps an entry's %s off an externally paid bounty's verdict and filter",async result=>{
+  const h=n=>"0x"+n.repeat(64),recipient="0x"+"7".repeat(40);
+  const prize={rubric:"Write a summary",priceUnits:"1000000"};
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",
+    id:h("1"),brief:"Summary",completedAt:"2026-12-18T10:25:35Z",settledBy:"taskmarket",verdict:result,
+    settlementKind:"payment",settlementTx:h("4"),amountUnits:"1000000",
+    settlement:{tx:h("4"),transfers:[{role:"worker",recipient,units:"1000000"}]},
+    rulings:[{...prize,milestone:"Entry 1 · "+recipient,entryTx:h("2"),tx:h("3"),result:"approve",reason:"Passed",score:90},
+      {...prize,milestone:"Entry 2",entryTx:h("6"),tx:h("7"),result,reason:"Page unavailable"},
+      {...prize,milestone:"Entry 3",entryTx:h("8"),tx:h("9")}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:"?verdict=no_verdict"});
+  vi.stubGlobal("setInterval",vi.fn());
+  vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({version:1,evaluations:[row]})}));
+  await import("../../site/assets/explorer.mjs");
+  await vi.waitFor(()=>expect(roots.get("#status").textContent).toBe("1 record"));
+  const cards=roots.get("#records");
+  expect(cards.querySelector("h2").textContent).toBe("No payment verdict");
+  const card=JSON.stringify(cards);
+  expect(card).toContain("Worker payment · 1 OUSD · "+recipient);
+  expect(card).toContain("Page unavailable");
+  expect(card).toContain("Final jury score · 90/100");
+  expect(card).not.toContain("Jury selection");
+});
+
 it("keeps the original unscored jury alongside a verified expiry refund",async()=>{
   const hash=n=>"0x"+n.repeat(64);
   const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",

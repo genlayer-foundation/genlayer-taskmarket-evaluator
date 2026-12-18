@@ -318,11 +318,11 @@ function render() {
     const matchesDecision = delivery && delivery.evaluatorVerdict === row.verdict &&
       (!row.winningEntry || delivery.bounty?.winningEntry === row.winningEntry);
     const ms = milestones(row, snapshot || undefined);
-    // Older indexes promote a single failed entry to the whole refunded bounty.
-    // Keep that error on the entry. Expiry itself is not a jury verdict.
-    const refunded = row.settledBy === "taskmarket" && row.settlementKind === "refund";
+    // Older indexes copy an entry's error or review status onto the bounty.
+    // An external payout or refund leaves that status on the entry alone.
+    const externalBounty = row.mode === "bounty" && row.settledBy === "taskmarket";
     const final = caseOutcome({milestones:ms, evaluatorVerdict:snapshot?.evaluatorVerdict,
-      bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, refunded ? "no_verdict" : row.verdict);
+      bounty:row.mode === "bounty" ? snapshot?.bounty || {} : undefined}, externalBounty ? "no_verdict" : row.verdict);
     const submissionClosedAt = (snapshot || row).submissionClosedAt;
     const stage = final || juryStage(snapshot?.phase || row.phase, ms, submissionClosedAt);
     const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed", "no_verdict"].includes(stage);
