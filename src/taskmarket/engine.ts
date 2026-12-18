@@ -288,11 +288,18 @@ export async function advance(job: Job, p: Ports, persist: () => void, allowFres
       // At the expiry second submissions are still legal. Freeze only after the close.
       if (s.now <= Number(s.task.expiryTime) * 1000 || contest.count === 0n) return;
       if (!job.bountyEntries) {
+        // A large collection can span several publication cycles or need a retry.
+        // The window has closed, but no entry can be judged until the set is complete.
+        if (!job.collectingEntries) {
+          job.collectingEntries = true;
+          save();
+        }
         const collect = p.collectBounty ?? evidence.collectBounty;
         const entries = await collect(job,address.parse(s.task.requester),p.wallet,contest.count,
           (tx,worker,hash) => p.submissionBlock(tx,job.id,worker,hash),
           worker => (p.rejectedWorker ?? tempo.rejectedWorker)(job.id,worker,contest.block));
         if (!entries.length || BigInt(entries.length) !== contest.count) throw new Error("Incomplete bounty entry set");
+        delete job.collectingEntries;
         job.bountyEntries = entries.map(({entryIssue, ...e}) => e);
         job.evidence = job.bountyEntries[0];
         job.judgments = entries.map((e,i) => ({milestone:"Entry " + (i+1) + " · " + e.worker, entryTx:e.submitTx,

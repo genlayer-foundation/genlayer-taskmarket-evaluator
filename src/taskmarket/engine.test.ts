@@ -186,6 +186,7 @@ describe("Taskmarket worker", () => {
     h.s.now = 10000;
     await h.tick();
     expect(h.p.collectBounty).not.toHaveBeenCalled();
+    expect(h.get().collectingEntries).toBeUndefined();
     h.s.now++;
     await h.tick(); await h.tick(); await h.tick();
     expect(h.get().judgments.every(j => !!j.tx && !j.result)).toBe(true);
@@ -349,8 +350,13 @@ describe("Taskmarket worker", () => {
     const io = { publish:vi.fn().mockResolvedValue(undefined), send:vi.fn().mockResolvedValue("no-inbox"), id:vi.fn(), observe:vi.fn(),
       reasons:vi.fn(), now:Date.now, base:"https://court.example" };
     await h.tick(); // Retryable outage during legacy hold recovery.
-    expect(h.get()).toMatchObject({phase:"tracked", message:"offline"});
+    expect(h.get()).toMatchObject({phase:"tracked", collectingEntries:true, message:"offline"});
+    const waiting = new CaseNotices(db,io);
+    await waiting.update(h.get()); await waiting.drain();
+    expect(io.publish.mock.lastCall?.[0].milestones[0].status).toBe("Verifying entries");
+    expect(JSON.stringify(io.publish.mock.lastCall)).not.toContain("offline");
     await h.tick();
+    expect(h.get().collectingEntries).toBeUndefined();
     expect(h.get()).toMatchObject({phase:"evaluating", judgments:[{entryIssue:issue},{}]});
     db.close(); db = new Journal(join(dir,"journal"));
     const notices = new CaseNotices(db,io);

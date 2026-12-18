@@ -147,6 +147,31 @@ function capturedLink(change: "none" | "small" | "linkOnly" | "fileOnly" | "link
   const verify = vi.fn().mockResolvedValue(34n);
   return {source,submitTx,verify,job,collect:()=>collectBounty(job,requester,evaluator,1n,verify,async()=>false)};
 }
+function disclosedFile(schema:string, mode:"bounty"|"claim", change = "") {
+  const job = {id,agreement:{...agreement,mode}} as Job;
+  const {source,submitTx,contents} = publicData("none",taskDescription(job.agreement),mode);
+  const original = fetch;
+  const model = {provider:"provider",modelId:"small",modelVersion:"unpinned"};
+  const disclosure = {schema,models:[schema.endsWith("v2") ? {custom:model} : model],harness:"test"};
+  const file = {kind:"file", role:"attachment", displayOrder:0, mimeType:"text/markdown", mediaKind:"text",
+    fileName:"guide.md", sizeBytes:contents.length, sha256Hash:sha256(stringToBytes(contents)).slice(2), keccak256Hash:digest(contents)};
+  const manifest = JSON.stringify({artifacts:[{...file,...(change === "unknownField" && {unrecognized:true})}],
+    disclosure,version:"taskmarket-artifacts-v3"});
+  source.deliverable = digest(manifest);
+  const row = {...file,id:artifact,taskId:id,submissionId:subId,workerAddress:worker,
+    ...(change === "worker" && {workerAddress:requester}), ...(change === "file" && {sizeBytes:2}),
+    ...(change === "submission" && {submissionId:artifact}), ...(change === "task" && {taskId:digest("other")})};
+  vi.stubGlobal("fetch",vi.fn(async (url:URL) => {
+    if (url.pathname.endsWith("/submissions")) return Response.json([{id:subId,taskId:id,workerAddress:worker,
+      rejectedAt:null,submitTxHash:submitTx,deliverableHash:source.deliverable,artifacts:[row],
+      disclosure:change === "missing" ? null : {...disclosure,...(change === "disclosure" && {harness:"other"})}}]);
+    if (url.pathname.endsWith("/manifest")) return new Response(manifest + (change === "manifest" ? " " : ""));
+    return original(url);
+  }));
+  const verify = vi.fn().mockResolvedValue(34n);
+  return {manifest,contents,job,submitTx,collect: async () => mode === "claim" ? collectEvidence(job,source,verify) :
+    (await collectBounty(job,requester,evaluator,1n,verify,async()=>false))[0]};
+}
 function pullRequestEntry(change = "none") {
   const url = "https://github.com/owner/project/pull/177";
   const link = change === "other" ? url + "8" : change === "spoof" ? url.replace("github.com", "github.com.example.org")
@@ -226,6 +251,39 @@ describe("public evidence", () => {
     f.verify.mockRejectedValue(new Review("Invalid submission receipt"));
     await expect(f.collect()).rejects.toThrow("Invalid submission receipt");
     expect(vi.mocked(fetch).mock.calls).toHaveLength(2);
+  });
+  it.each(["claim","bounty"] as const)("verifies disclosed v3 files on a %s without adding model metadata to the jury files", async mode => {
+    for (const schema of ["taskmarket-disclosure-v1","taskmarket-disclosure-v2"]) {
+      const f=disclosedFile(schema,mode);
+      const entry=await f.collect();
+      expect(entry.manifest).toBe(f.manifest);
+      expect(entry.deliverable).toBe(digest(f.manifest));
+      expect(entry.files).toEqual([{name:"guide.md",keccak256:digest(f.contents),text:f.contents}]);
+    }
+  });
+  it("collects mixed v1 and v3 bounty files in verified block order", async () => {
+    const f=disclosedFile("taskmarket-disclosure-v2","bounty");
+    const original=fetch;
+    const oldId="13e720cb-ca65-492f-aa31-15548bcdba0c";
+    const oldFile={...JSON.parse(f.manifest).artifacts[0],fileName:"legacy.md"};
+    delete oldFile.kind;
+    const old=JSON.stringify({version:"taskmarket-artifacts-v1",artifacts:[oldFile]});
+    const oldTx=digest("previous entry");
+    vi.stubGlobal("fetch",async (url:URL) => {
+      if (url.pathname.endsWith("/submissions")) return Response.json([...(await (await original(url)).json()),
+        {id:oldId,taskId:id,workerAddress:fixtureAddress("7"),rejectedAt:null,submitTxHash:oldTx,
+          deliverableHash:digest(old),artifacts:[{...oldFile,id:oldId}]}]);
+      if (url.pathname.endsWith(oldId+"/manifest")) return new Response(old);
+      if (url.pathname.endsWith(oldId+"/preview")) return original(new URL(url.href.replace(oldId,artifact)));
+      return original(url);
+    });
+    const all=await collectBounty(f.job,requester,evaluator,2n,async tx=>tx===oldTx?12n:18n,async()=>false);
+    expect(all.map(e=>[e.submitTx,e.files[0].name])).toEqual([[oldTx,"legacy.md"],[f.submitTx,"guide.md"]]);
+  });
+  it.each(["missing","disclosure","manifest","worker","submission","task","file","schema","unknownField"])("stops inconsistent v3 evidence before a preview (%s)", async change => {
+    const f=disclosedFile(change==="schema" ? "unknown" : "taskmarket-disclosure-v1","bounty",change);
+    await expect(f.collect()).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes("/preview"))).toBe(false);
   });
   it("uses the normal verified file path for file-only v2 bounties", async () => {
     const [entry] = await capturedLink("fileOnly").collect();

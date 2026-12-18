@@ -138,6 +138,7 @@ function milestones(row, snapshot) {
     // The index has no attachment policy. Only the matching live record
     // distinguishes a text-only enrollment from a new image-enabled case.
     if (m && observed.phase === "tracked" && !m.tx && !r.tx) {
+      if (row.mode === "bounty" && m.status === juryLabels.collecting) return {...base, status:m.status};
       if (m.status === waiting + " · still images accepted") return {...base, stillImages:true};
       if (m.status === waiting) return {...base, stillImages:false};
     }

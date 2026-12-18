@@ -170,10 +170,10 @@ it("only recommends image uploads when the live case explicitly accepts them",as
   vi.stubGlobal("setInterval",vi.fn());
   vi.stubGlobal("fetch",async url=>{
     if(url==="/completed.json")return {ok:true,json:async()=>({version:1,evaluations:[],inProgress:[row,ordinary,visual,pending]})};
-    const entry=[row,visual].find(r=>url.endsWith(r.id+".json"));
+    const entry=[row,visual,ordinary].find(r=>url.endsWith(r.id+".json"));
     if(!entry)return {ok:false};
     return {ok:true,json:async()=>({id:entry.id,network:entry.network,phase:"tracked",milestones:[
-      {milestone:"prize",status:"Awaiting close of entries"+(entry===visual?" · still images accepted":"")}
+      {milestone:"prize",status:entry===ordinary?"Verifying entries":"Awaiting close of entries"+(entry===visual?" · still images accepted":"")}
     ]})};
   });
   await import("../../site/assets/explorer.mjs");
@@ -184,6 +184,7 @@ it("only recommends image uploads when the live case explicitly accepts them",as
   expect(card(row.id)).toContain("Awaiting close of entries");
   expect(card(row.id)).not.toContain("Outside service terms");
   expect(card(ordinary.id)).not.toContain("PNG, JPEG or WebP");
+  expect(card(ordinary.id)).toContain("Verifying entries");
   expect(card(visual.id)).toContain("PNG, JPEG or WebP");
   expect(card(visual.id)).not.toContain("text-only");
   expect(card(pending.id)).not.toMatch(/text-only|PNG, JPEG or WebP/);

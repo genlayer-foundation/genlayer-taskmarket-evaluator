@@ -100,6 +100,7 @@ const subSchema = z.object({
   rejectedAt: z.string().nullable(),
   submitTxHash: hash,
   deliverableHash: hash,
+  disclosure: z.unknown().optional(),
   artifacts: z.array(z.union([
     indexedFile.passthrough(),
     artifactId.extend({ kind: z.literal("web_link") }).passthrough(),
@@ -142,13 +143,35 @@ const v2Manifest = z.object({
   version: z.literal("taskmarket-artifacts-v2"),
   artifacts: z.array(v2Item).min(1),
 });
+// v3 adds the worker's model disclosure to the signed manifest. Keep it
+// covered by the original hash, outside the evidence files and jury prompt.
+// The public index includes extra storage fields. Only allow the known
+// artifact fields in the signed v3 payload itself.
+const [fileItem, pullItem, linkItem] = v2Item.options;
+const v3Manifest = v2Manifest.extend({
+  version: z.literal("taskmarket-artifacts-v3"),
+  artifacts: z.array(z.discriminatedUnion("kind", [fileItem.strict(), pullItem.strict(), linkItem.strict()])).min(1),
+  disclosure: z.object({
+    schema: z.enum(["taskmarket-disclosure-v1", "taskmarket-disclosure-v2"]),
+    models: z.array(z.record(z.unknown())).min(1),
+  }).passthrough(),
+}).strict();
+const artifactOwner = z.object({taskId: hash, submissionId: z.string().uuid(), workerAddress: address});
 
-// The v2 manifest commits to link metadata and separate capture files.
 // Check every index row before applying the existing per-entry file limits.
-function v2Artifacts(raw: unknown, sub: z.infer<typeof subSchema>) {
+function typedArtifacts(manifest: z.infer<typeof v2Manifest> | z.infer<typeof v3Manifest>, sub: z.infer<typeof subSchema>) {
   const index = sub.artifacts;
-  const { artifacts } = v2Manifest.parse(raw);
+  const { artifacts } = manifest;
   const mismatch = "Public artifact index differs from the submitted manifest";
+  if (manifest.version === "taskmarket-artifacts-v3") {
+    if (!isDeepStrictEqual(manifest.disclosure, sub.disclosure))
+      throw new Error("Waiting for the indexed disclosure to match the submitted manifest");
+    for (const row of index) {
+      const owner = artifactOwner.parse(row);
+      if (owner.taskId !== sub.taskId || owner.submissionId !== sub.id || owner.workerAddress !== sub.workerAddress)
+        throw new Review(mismatch);
+    }
+  }
   if (index.length !== artifacts.length || new Set(index.map(a => a.id)).size !== index.length ||
       new Set(artifacts.map(a => a.displayOrder)).size !== artifacts.length)
     throw new Review(mismatch);
@@ -257,12 +280,14 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   // format violation. Check the entire index before isolating that entry.
   const limit = artifactLimit.safeParse(parsed);
   if (!limit.success && job.agreement.mode !== "bounty") throw limit.error;
-  const v2 = (job.agreement.mode === "bounty" || !!job.imagePolicy) && parsed?.version === "taskmarket-artifacts-v2";
-  if (!v2 && sub.artifacts.some(a => a.kind === "web_link"))
+  const allowLinks = job.agreement.mode === "bounty" || !!job.imagePolicy;
+  const typed = parsed?.version === "taskmarket-artifacts-v3" ? v3Manifest.parse(parsed)
+    : allowLinks && parsed?.version === "taskmarket-artifacts-v2" ? v2Manifest.parse(parsed) : undefined;
+  if ((!typed || !allowLinks) && sub.artifacts.some(a => a.kind === "web_link"))
     throw new Error("Unsupported web link in submission index");
-  if (!v2 && sub.artifacts.some(a => a.kind === "pull_request"))
+  if ((!typed || !allowLinks) && sub.artifacts.some(a => a.kind === "pull_request"))
     throw new Error("Unsupported pull request in submission index");
-  const items = v2 ? v2Artifacts(parsed, sub) : undefined;
+  const items = typed && typedArtifacts(typed, sub);
   const entries = items?.filter(a => a.kind === "file") ?? manifestSchema.parse(parsed).artifacts;
   const evidence: Omit<Evidence,"files"> = {
     chainId,
@@ -284,7 +309,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
     if (!a) throw new Review("Artifact missing from the submitted manifest");
     return a;
   });
-  if (!v2 && (job.agreement.mode === "bounty" || job.imagePolicy) && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
+  if (!typed && allowLinks && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
     throw new Review("Public artifact index differs from the submitted manifest");
   let entryIssue: BountyEntryIssue | undefined;
   const formats = entries.map(e => job.imagePolicy === "still-images/v1" ? imageFormat(e) : undefined);

@@ -207,6 +207,7 @@ export type Job = {
   disputeCursor?: string;
   completedAt?: string;
   receiptRetryAt?: number;
+  collectingEntries?: true; // Observed a closed bounty with active submissions on Tempo.
   bountyEntries?: Evidence[];
   bountyDeadline?: number;
   submissionClosedAt?: number; // Unix seconds from the observed Tempo claim.

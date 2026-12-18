@@ -29,6 +29,7 @@ function beforeJuryStatus(job: Job) {
   const bounty = job.agreement.mode === "bounty";
   if (job.phase === "tracked") {
     if (job.submissionClosedAt) return "No submission received";
+    if (bounty && job.collectingEntries) return "Verifying entries";
     const waiting = bounty ? "Awaiting close of entries" : "Awaiting submission";
     return job.imagePolicy ? waiting + " · still images accepted" : waiting;
   }

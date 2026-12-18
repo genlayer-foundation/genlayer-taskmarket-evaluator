@@ -18,6 +18,7 @@ export const juryLabels = {
   evidence_limited: "Insufficient evidence for a payment decision", error: "Evaluation failed", no_verdict: "No payment verdict", finalized: "Jury rulings finalized", enrolled: "Awaiting submission",
   submitted: "Awaiting jury", judging: "Jury deliberating", provisional: "Provisional decision", appeal: "Appeal in progress",
   awaiting_buyer: "Submission deadline passed · awaiting buyer action",
+  collecting: "Verifying entries",
   entries_open: "Awaiting close of entries", window_closed: "Evaluator deadline passed", expired: "Task expired", cancelled: "Task cancelled", paused: "Evaluation paused", finalizing: "Finalizing evaluation",
 };
 
@@ -121,6 +122,7 @@ export function juryStage(phase, milestones, submissionClosedAt) {
   if (phase === "tracked" && Number.isSafeInteger(submissionClosedAt) && submissionClosedAt > 0 &&
       milestones.every(m => !m.tx)) return "awaiting_buyer";
   if (phase === "window_closed" || (phase === "review" && milestones.some(m => m.status === "Evaluator deadline passed"))) return "window_closed";
+  if (phase === "tracked" && milestones.some(m => m.status === juryLabels.collecting)) return "collecting";
   if (phase === "tracked" && milestones.some(m => m.status?.startsWith("Awaiting close of entries"))) return "entries_open";
   if (milestones.some(m => m.status?.startsWith("Appeal "))) return "appeal";
   if (milestones.some(m => m.status === "Accepted" && m.decision)) return "provisional";
