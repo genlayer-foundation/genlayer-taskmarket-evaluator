@@ -154,6 +154,7 @@ export function noticeIO(): IO {
 export class CaseNotices {
   private working = new Map<string, Promise<void>>();
   private historyCursor = new Map<Hash, number>();
+  private readCursor = new Map<string, number>();
   private nextBackfill = 0;
   private backfill?: Promise<void>;
   private sending = new Map<string, Promise<void>>();
@@ -227,9 +228,36 @@ export class CaseNotices {
       this.sendNext();
     }
   }
-  private async milestone(job: Job, j: Judgment, previous?: CaseMilestone, repairTx?: Hash): Promise<CaseMilestone> {
+  // Each live jury can fan out into simultaneous roster and appeal reads.
+  // Limit each case independently so one big bounty cannot queue other cases.
+  // Stop starting RPCs on a slow pass, finish rendering every entry in posted
+  // order and start the next pass with the first deferred entry.
+  private async caseReads<T>(task: Hash, pass: "rulings" | "reasons", count: number,
+    visit: (index: number, read: boolean) => Promise<T>): Promise<T[]> {
+    const key = task + ":" + pass;
+    const start = this.readCursor.get(key) ?? 0;
+    const until = this.io.now() + (pass === "rulings" ? 6000 : 2000);
+    const results = new Array<T>(count);
+    let next = 0, deferred: number | undefined;
+    const worker = async () => {
+      while (next < count) {
+        const index = (start + next++) % count;
+        if (this.io.now() >= until) deferred ??= index;
+        results[index] = await visit(index, deferred === undefined);
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(count,4)}, worker));
+    if (deferred === undefined) this.readCursor.delete(key);
+    else this.readCursor.set(key,deferred);
+    return results;
+  }
+  private async milestone(job: Job, j: Judgment, read: boolean, previous?: CaseMilestone, repairTx?: Hash): Promise<CaseMilestone> {
     if (j.entryIssue) return {milestone:j.milestone, status:"Ineligible entry", entryIssue:j.entryIssue};
-    const tx = j.tx ?? (previous?.tx===j.replaces?.tx ? undefined : previous?.tx) ?? await this.io.id(j);
+    let tx = j.tx ?? (previous?.tx===j.replaces?.tx ? undefined : previous?.tx);
+    if (!tx && read) {
+      try { tx = await this.io.id(j); }
+      catch { /* Retry this ID next tick without suppressing the other appeal links. */ }
+    }
     if (!tx && j.replaces) return {milestone:j.milestone,status:"Awaiting replacement jury"};
     if (!tx) return { milestone:j.milestone, status:job.phase === "window_closed" || job.message === "Evaluation deadline passed"
       ? "Evaluator deadline passed" : "Awaiting jury" };
@@ -251,7 +279,7 @@ export class CaseNotices {
       }
       return cached;
     }
-    const observation = await this.io.observe(tx).catch(() => undefined);
+    const observation = read ? await this.io.observe(tx).catch(() => undefined) : undefined;
     if (!observation) {
       if (previous?.tx === tx) return {...previous, ...identity, ...(previous.quote && {quoteStale:true}), refreshPending:true};
       return { ...identity, status: "Checking Bradbury" };
@@ -316,15 +344,16 @@ export class CaseNotices {
     const repairTx = stale.length ? stale[cursor % stale.length].tx : undefined;
     if (repairTx) this.historyCursor.set(job.id, cursor + 1);
     else this.historyCursor.delete(job.id);
-    const milestones: CaseMilestone[] = job.evidence ? await Promise.all(job.judgments.map(async j => {
-      const record = await this.milestone(job, j, previous?.milestones.find(m => m.milestone === j.milestone), repairTx);
+    const milestones: CaseMilestone[] = job.evidence ? await this.caseReads(job.id, "rulings", job.judgments.length, async (i,read) => {
+      const j = job.judgments[i];
+      const record = await this.milestone(job, j, read, previous?.milestones.find(m => m.milestone === j.milestone), repairTx);
       const domains = faucetDomains ?? (j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find(m => m.id === j.milestone))?.webDomains;
       const evidenceLimited = job.juryPolicy === "proposal-review/v4" && record.result?.verdict === "error" &&
         record.result.reasoning.startsWith("The agreed files cannot establish: ");
       return { ...record, ...(j.replaces && {originalJury:j.replaces.tx}), ...(domains && {webDomains:domains}),
         ...(j.entryTx && {entryTx:j.entryTx}), score:j.result?.success ? j.result.score : undefined,
         evidenceLimited:evidenceLimited ? true as const : undefined };
-    })) : job.agreement.milestones.map(m => ({
+    }) : job.agreement.milestones.map(m => ({
       milestone: m.id, webDomains: faucetDomains ?? m.webDomains,
       status: beforeJuryStatus(job),
     }));
@@ -368,7 +397,9 @@ export class CaseNotices {
         this.mail(job,"ruling:" + m.tx,tag + "jury transaction available", "Your jury transaction is public. Watch the case for its decision and appeal deadline." + details);
       }
     }
-    await Promise.all(milestones.map((m,i) => this.loadReasons(job,job.judgments[i],m).catch(() => {})));
+    await this.caseReads(job.id, "reasons", milestones.length, async (i,read) => {
+      if (read) await this.loadReasons(job,job.judgments[i],milestones[i]).catch(() => {});
+    });
   }
   tick() {
     const backfills: Job[] = [];

@@ -72,6 +72,101 @@ describe("large bounty publication", () => {
 });
 
 describe("participant appeal notices", () => {
+  function liveBounty(size: number) {
+    const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
+    job.phase="evaluating";
+    job.agreement.mode="bounty";
+    delete job.decision;
+    delete job.settlement;
+    job.judgments = Array.from({length:size}, (_,i) => ({
+      milestone:"Entry "+i, bradburyPhase:3, tx:("0x"+(i+1).toString(16).padStart(64,"0")) as Job["id"],
+    }));
+    return job;
+  }
+  it("keeps all 40 live appeals available under a bounded RPC quota, including the reasons pass", async () => {
+    const db = new Journal(":memory:");
+    try {
+      const job = liveBounty(40);
+      let active=0, peak=0;
+      const read = async () => {
+        peak=Math.max(peak,++active);
+        const limited=active>4;
+        await Promise.resolve();
+        active--;
+        if (limited) throw Error("Rate Limit Exceeded");
+      };
+      const io = {base:"https://court.example", now:Date.now, id:vi.fn(), send:vi.fn(),
+        observe:vi.fn(async ():Promise<LiveRuling> => {
+          await read();
+          return {status:"Accepted",decision:"1",deadline:1900000000,quote:{bond:"10",funding:"20"}};
+        }),
+        reasons:vi.fn(async (_job: Job, j: Job["judgments"][number]) => {
+          await read();
+          return {verdict:"approve" as const,reasoning:j.milestone};
+        }),
+        publish:vi.fn(async (_record:LiveCase) => {})};
+      const service=new CaseNotices(db,io);
+      await service.update(job);
+      const first=io.publish.mock.lastCall![0].milestones;
+      expect(first.map(m=>m.tx)).toEqual(job.judgments.map(j=>j.tx));
+      expect(first.filter(m=>m.quote && !m.quoteStale)).toHaveLength(40);
+      await service.update(job);
+      expect(io.publish.mock.lastCall![0].milestones.map(m=>m.result?.reasoning)).toEqual(job.judgments.map(j=>j.milestone));
+      expect(io.reasons).toHaveBeenCalledTimes(40);
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(4);
+      await service.drain();
+    } finally {db.close();}
+  });
+  it("keeps other appeals live while one jury ID lookup is rate limited", async () => {
+    const db=new Journal(":memory:");
+    try {
+      const job=liveBounty(2);
+      const tx=job.judgments[1].tx;
+      delete job.judgments[1].tx;
+      const io={base:"https://court.example",now:Date.now,send:vi.fn(),reasons:vi.fn(),
+        id:vi.fn().mockRejectedValueOnce(Error("Rate Limit Exceeded")).mockResolvedValueOnce(tx),
+        observe:vi.fn(async ()=>({status:"Undetermined",decision:"1",deadline:1900000000,quote:{bond:"10",funding:"20"}})),
+        publish:vi.fn(async (_record:LiveCase)=>{})};
+      const service=new CaseNotices(db,io);
+      await service.update(job);
+      const first=io.publish.mock.lastCall![0].milestones;
+      expect(first[0].quote).toBeDefined();
+      expect(first[1].tx).toBeUndefined();
+      await service.update(job);
+      expect(io.publish.mock.lastCall![0].milestones[1]).toMatchObject({tx,quote:{bond:"10",funding:"20"}});
+      await service.drain();
+    } finally {db.close();}
+  });
+  it("rotates slow reads without losing jury links or allowing unrefreshed appeal quotes", async () => {
+    const db = new Journal(":memory:");
+    try {
+      const job=liveBounty(10);
+      let now=0, slow=false;
+      const io={base:"https://court.example",now:()=>now,id:vi.fn(),send:vi.fn(),reasons:vi.fn(),
+        observe:vi.fn(async (_tx:string):Promise<LiveRuling> => {
+          await Promise.resolve();
+          if (slow) now+=10000;
+          return {status:"Undetermined",decision:"1",deadline:1900000000,quote:{bond:"10",funding:"20"}};
+        }),publish:vi.fn(async (_record:LiveCase)=>{})};
+      const service=new CaseNotices(db,io);
+      await service.update(job);
+      slow=true;
+      io.observe.mockClear();
+      await service.update(job);
+      const deferred=io.publish.mock.lastCall![0].milestones;
+      expect(deferred.map(m=>m.tx)).toEqual(job.judgments.map(j=>j.tx));
+      expect(io.observe).toHaveBeenCalledTimes(4);
+      expect(deferred.slice(4).every(m=>m.quoteStale && m.refreshPending && m.quote?.bond==="10")).toBe(true);
+      await service.update(job);
+      await service.update(job);
+      expect(io.observe.mock.calls.slice(0,10).map(([tx])=>tx)).toEqual(job.judgments.map(j=>j.tx));
+      slow=false;
+      await service.update(job);
+      expect(io.publish.mock.lastCall![0].milestones.every(m=>m.quote && !m.refreshPending && !m.quoteStale)).toBe(true);
+      await service.drain();
+    } finally {db.close();}
+  });
   it("keeps a verified final jury without a score across refreshes and a worker restart", async () => {
     const db = new Journal(":memory:");
     try {
