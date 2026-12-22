@@ -17,7 +17,13 @@ const refuse = () => {throw new Review("OUSD receipt does not account for the wh
 const protocol = createPublicClient({transport:http(rpc)});
 const fees = parseAbi(["function feeRecipient() view returns (address)"]);
 
-export async function verifyMinedSettlement(job: Job, receipt: TransactionReceipt, plan?: SettlementPlan) {
+// A receipt only needs the parties and task identity. A file that failed
+// collection must never be represented as successfully collected evidence.
+type ReceiptJob = Omit<Job,"evidence"> & {
+  evidence?: Pick<NonNullable<Job["evidence"]>,"taskId"|"chainId"|"diamond"|"worker"|"requester"|"evaluator">;
+};
+
+export async function verifyMinedSettlement(job: ReceiptJob, receipt: TransactionReceipt, plan?: SettlementPlan) {
   // The protocol can change its fee recipient between submission and settlement.
   const protocolRecipient = job.workerStake?.penaltyTo === "protocol" &&
     !(plan ? plan.awards.some(a => a.amount > 0n) : BigInt(job.decision?.awardUnits ?? 0) > 0n)
@@ -26,7 +32,7 @@ export async function verifyMinedSettlement(job: Job, receipt: TransactionReceip
   return verifySettlement(job,receipt,plan,protocolRecipient);
 }
 
-export function verifySettlement(job: Job, receipt: TransactionReceipt, plan?: SettlementPlan, protocolRecipient?: Address): Settlement {
+export function verifySettlement(job: ReceiptJob, receipt: TransactionReceipt, plan?: SettlementPlan, protocolRecipient?: Address): Settlement {
   const {decision, evidence} = job;
   if ((!decision && !plan) || !evidence || evidence.chainId!==chainId || address.parse(evidence.diamond)!==diamond.toLowerCase() ||
       evidence.taskId!==job.id || receipt.status !== "success") throw new Review("Missing settlement evidence");

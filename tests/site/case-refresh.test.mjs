@@ -93,6 +93,21 @@ it("shows a later Taskmarket payment on the open claim without attributing it to
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+it("updates a claim held before judging with its independent payment and keeps the file limit visible",async()=>{
+  const record={phase:"review",milestones:[{milestone:"Delivery",status:"Submission exceeds 48 KiB"}]};
+  const {status,list,read}=await openCase(record);
+  expect(JSON.stringify(list)).toContain("No jury started");
+  record.phase="settled";
+  record.settlement={tx:hash("3"),transfers:[{role:"worker",recipient:"0x"+"4".repeat(40),units:"1000000"}]};
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(status.textContent).toBe("Worker paid on Taskmarket · No payment verdict");
+  expect(JSON.stringify(list)).toContain("Worker payment · 1 OUSD");
+  expect(JSON.stringify(list)).toContain("Submission exceeds 48 KiB");
+  expect(JSON.stringify(list)).not.toContain("Check Taskmarket for available actions");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 it("rechecks a held bounty across its cutoff and shows a later external payment without a jury verdict",async()=>{
   const record={phase:"review",bounty:{deadline:Date.now()+10_000},milestones:[{...final,originalJury:hash("5")}]};
   const {status,list,read}=await openCase(record);

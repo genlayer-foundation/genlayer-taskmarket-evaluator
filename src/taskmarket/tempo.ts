@@ -15,6 +15,7 @@ import {
   TransactionReceiptNotFoundError,
   toFunctionSelector,
   zeroAddress,
+  zeroHash,
   formatUnits,
   type Hash,
   type Address,
@@ -23,6 +24,7 @@ import { z } from "zod";
 import {
   address,
   bountyMode,
+  claimFileStatus,
   claimMode,
   chainId,
   cliNetwork,
@@ -353,9 +355,11 @@ export async function requesterRejection(job: Job, timeoutTx: Hash, rejectionTx:
 export function canCheckExternalPayment(job: Job) {
   // A local ranking may survive the cutoff even when Tempo never accepted the award.
   const closedBounty = job.phase === "window_closed" && job.agreement.mode === "bounty";
-  if ((!closedBounty && (job.phase !== "review" || job.decision)) || !job.evidence || job.evaluateTx || job.scenario ||
+  if ((!closedBounty && (job.phase !== "review" || job.decision)) || job.evaluateTx || job.scenario ||
       job.finalizeTx || job.settlement || job.requesterResolution || job.marketAppeal || job.nativeDispute ||
       job.agreement.evaluatorFeeBps !== 0) return false;
+  if (!job.evidence) return job.agreement.mode !== "bounty" && !job.bountyEntries && !job.judgments.length &&
+    !job.project && !job.workerStake && !!claimFileStatus(job.message);
   const deadline = job.bountyDeadline;
   return job.agreement.mode !== "bounty" || (!!job.bountyEntries?.length && deadline !== undefined &&
     Number.isSafeInteger(deadline) && deadline > 0 && Date.now() > deadline);
@@ -425,20 +429,48 @@ async function externalExpiry(job:Job, io:typeof paymentReads) {
   return {settlement,completedAt:new Date(time).toISOString()};
 }
 
+type ClaimBinding = {
+  evaluator: Address;
+  submission: (id:Hash, worker:Address, deliverable:Hash) => Promise<{submitTxHash:Hash}>;
+};
+
+// File collection can stop before the journal has evidence. For an independent
+// payment, bind the original delivery to Tempo without fetching the files again.
+async function fileHoldBinding(job:Job, s:MarketState, paidBlock:bigint, source:ClaimBinding, io:typeof paymentReads) {
+  const {task}=s;
+  const evaluator=address.parse(source.evaluator), worker=address.parse(task.worker), requester=address.parse(task.requester);
+  if (s.project || s.transformingHook || task.stakeRequired || task.stakeAmount !== 0n ||
+      task.feeBps !== 0 || task.reward !== BigInt(job.agreement.rewardUnits) || task.deliverable === zeroHash ||
+      new Set([evaluator,worker,requester,zeroAddress]).size !== 4) return;
+  const {submitTxHash}=await source.submission(job.id,worker,task.deliverable);
+  const sent=await io.receipt(submitTxHash);
+  if (sent.status !== "success" || sent.transactionHash !== submitTxHash || sent.blockNumber >= paidBlock) return;
+  const deliveries=parseEventLogs({abi:events,eventName:"TaskSubmitted",
+    logs:sent.logs.filter(l=>l.address.toLowerCase()===diamond.toLowerCase())});
+  if (!deliveries.some(({args})=>args.taskId===job.id && address.parse(args.worker)===worker &&
+      args.deliverable===task.deliverable)) return;
+  const [block,original,prior]=await Promise.all([
+    io.block(sent.blockNumber),io.priorEvaluator(job.id,sent.blockNumber),io.priorEvaluator(job.id,paidBlock-1n),
+  ]);
+  if (block.hash!==sent.blockHash || address.parse(original.evaluator)!==evaluator || original.issued ||
+      prior.evaluator!==zeroAddress || prior.issued) return;
+  return {chainId,diamond,taskId:job.id,requester,worker,evaluator,submitBlock:String(sent.blockNumber)} as const;
+}
+
 // Use the index only as a receipt locator. The finalized task and the original
 // submissions identify the recipient, independently of any jury score.
-export async function externalSettlement(job: Job, lookup: (id: string) => Promise<Hash | "expired" | undefined>, io=paymentReads) {
-  const evidence = job.evidence;
-  if (!evidence || !canCheckExternalPayment(job)) return;
+export async function externalSettlement(job: Job, lookup: (id: string) => Promise<Hash | "expired" | undefined>,
+  io=paymentReads, claim?:ClaimBinding) {
+  if (!canCheckExternalPayment(job) || (!job.evidence && !claim)) return;
   const tx = await lookup(job.id);
   if (!tx) return;
-  if (tx === "expired") return externalExpiry(job,io);
+  if (tx === "expired") return job.evidence && externalExpiry(job,io);
   const [s, r, tip] = await Promise.all([io.state(job.id,"finalized"),io.receipt(tx),io.finalizedHeight()]);
   const bounty = job.agreement.mode === "bounty";
   if (s.task.id !== job.id || s.task.status !== 4 || s.task.mode !== (bounty ? bountyMode : claimMode) ||
-      s.verdict.issued || s.config.evaluator !== zeroAddress ||
-      address.parse(s.task.requester) !== evidence.requester || r.transactionHash !== tx ||
-      r.blockNumber > tip) return;
+      s.verdict.issued || s.config.evaluator !== zeroAddress || r.transactionHash !== tx || r.blockNumber > tip) return;
+  const evidence = job.evidence ?? (claim && await fileHoldBinding(job,s,r.blockNumber,claim,io));
+  if (!evidence || address.parse(s.task.requester) !== evidence.requester) return;
   const worker = address.parse(s.task.worker);
   // The first entry supplies common task evidence. It need not be the paid entry.
   const entry = bounty ? job.bountyEntries?.find(e => e.worker === worker &&
@@ -456,7 +488,7 @@ export async function externalSettlement(job: Job, lookup: (id: string) => Promi
     const prior = await io.priorEvaluator(job.id,r.blockNumber-1n);
     if (prior.evaluator !== zeroAddress || prior.issued) return;
   }
-  const settlement = await verifyMinedSettlement(job,r,{verdict:"approve",feeToEvaluator:false,
+  const settlement = await verifyMinedSettlement({...job,evidence},r,{verdict:"approve",feeToEvaluator:false,
     awards:[{worker,amount:BigInt(job.agreement.rewardUnits),rank:1}]});
   return {settlement, completedAt:new Date(paidAt).toISOString()};
 }

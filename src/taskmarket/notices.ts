@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Address, Hash } from "viem";
-import { api, address, settlementNetwork, type BountyEntryIssue, type Decision, type Job, type Judgment } from "./model.js";
+import { api, address, claimFileStatus, settlementNetwork, type BountyEntryIssue, type Decision, type Job, type Judgment } from "./model.js";
 import { observeRuling, provisionalReasons, publicRulingId, type LiveRuling } from "./bradbury.js";
 import { decisionHistory, type DecisionSnapshot } from "./juryRounds.js";
 import { cli } from "./tempo.js";
@@ -34,14 +34,10 @@ function beforeJuryStatus(job: Job) {
     return job.imagePolicy ? waiting + " · still images accepted" : waiting;
   }
   if (job.phase === "window_closed" || job.message === "Evaluation deadline passed") return "Evaluator deadline passed";
-  // Only expose known collection failures. Journal messages can contain private details.
-  if (!bounty && job.phase === "review" && !job.judgments.length && !job.decision && !job.settlement) {
-    switch (job.message) {
-      case "Submission exceeds text budget": return "Submission exceeds 48 KiB";
-      case "Unsupported submission media type": return "Unsupported submission format";
-      case "Submission contains invalid UTF-8": return "Invalid UTF-8 submission";
-    }
-  }
+  const fileHold = (job.phase === "review" && !job.settlement) ||
+    (job.phase === "settled" && job.settledOutsideCourt && job.settlement);
+  if (!bounty && fileHold && !job.judgments.length && !job.decision)
+    return claimFileStatus(job.message) ?? "No submission evaluated";
   return "No submission evaluated";
 }
 function needsHistory(m: CaseMilestone) {
@@ -307,13 +303,14 @@ export class CaseNotices {
     const saved = this.journal.db.prepare("SELECT body FROM live_cases WHERE task=?").get(job.id);
     const pending = this.journal.db.prepare("SELECT 1 FROM pending_case_publications WHERE task=?").get(job.id);
     const previous: LiveCase | undefined = saved ? JSON.parse(String(saved.body)) : undefined;
-    if (!job.evidence && job.phase !== "tracked" && job.phase !== "window_closed" && !previous && !pending) return;
+    const settlement=publicSettlement(job);
+    if (!job.evidence && job.phase !== "tracked" && job.phase !== "window_closed" && !previous && !pending &&
+        !(job.settledOutsideCourt && settlement)) return;
     // Older settled jobs can predate live pages. Backfill the jury without messaging past participants.
     const legacy = job.phase === "settled" && job.judgments.length > 0 && job.judgments.every(j => j.entryIssue || (j.tx && j.result));
     if (legacy && !previous) this.journal.db.prepare("INSERT OR IGNORE INTO archived_case_backfills VALUES(?)").run(job.id);
     const archive = legacy && (job.judgments.every(j => !j.bradburyPhase) ||
       Boolean(this.journal.db.prepare("SELECT 1 FROM archived_case_backfills WHERE task=?").get(job.id)));
-    const settlement=publicSettlement(job);
     // Keep an undelivered selection on the bounty, separate from the marketplace receipt.
     const evaluatorVerdict = job.settledOutsideCourt ? undefined : job.decision?.verdict;
     const projectFunding=job.project && {projectId:job.project.id,tx:job.project.fundingTx};

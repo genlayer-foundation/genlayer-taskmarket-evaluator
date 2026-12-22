@@ -220,6 +220,59 @@ describe("Taskmarket payments after evaluator removal",()=>{
     j.evidence=paid;
     expect((await externalSettlement(j,lookup,io))?.settlement.recipient).toBe(worker);
   });
+  function fileHold() {
+    const e=example();
+    const {j,s,r,io}=e;
+    delete j.agreement.mode; delete j.bountyEntries; delete j.bountyDeadline; delete j.evidence;
+    j.judgments=[]; j.message="Submission exceeds text budget";
+    const deliverable=digest("oversize"),submitTxHash=digest("submitted");
+    Object.assign(s.task,{mode:claimMode,reward:1000000n,deliverable,feeBps:0,stakeRequired:false,stakeAmount:0n});
+    const submitted={...r,blockNumber:10n,transactionHash:submitTxHash,logs:[{
+      address:diamond,topics:encodeEventTopics({abi:parseAbi(["event TaskSubmitted(bytes32 indexed taskId,address indexed worker,bytes32 deliverable)"]),
+        eventName:"TaskSubmitted",args:{taskId:id,worker}}),
+      data:encodeAbiParameters([{type:"bytes32"}],[deliverable])}]} as unknown as TransactionReceipt;
+    const claim={evaluator,submission:vi.fn(async()=>({submitTxHash}))} as const;
+    const history={evaluator:evaluator as Address,issued:false};
+    const reads={...io,receipt:vi.fn(async(tx:Hash)=>tx===submitTxHash?submitted:r),
+      priorEvaluator:vi.fn(async(_id:Hash,b:bigint)=>b===10n?history:e.before)};
+    return {...e,claim,history,reads,submitted};
+  }
+  it("records a verified external payout after a file hold without creating evidence, a jury or a verdict",async()=>{
+    const {j,claim,reads,lookup,r,s}=fileHold();
+    const save=vi.fn(),relay=vi.fn(),judge=vi.fn(),collect=vi.fn();
+    const check:NonNullable<Ports["externalSettlement"]>=(job,_lookup,_io,source)=>
+      externalSettlement(job,lookup,reads,source);
+    const ports={wallet:evaluator,claimSubmission:claim.submission,externalSettlement:check,relay,judge,collect} as unknown as Ports;
+    await advanceJobs([j],ports,save);
+    await advanceJobs([j],ports,save);
+    expect(j).toMatchObject({phase:"settled",settledOutsideCourt:true,judgments:[],message:"Submission exceeds text budget",
+      settlement:{tx:r.transactionHash,transfers:[{role:"worker",recipient:worker,units:"1000000"}]}});
+    expect(j.evidence).toBeUndefined();
+    expect(j.decision).toBeUndefined();
+    expect(claim.submission).toHaveBeenCalledWith(id,worker,s.task.deliverable);
+    expect(save).toHaveBeenCalledTimes(1);
+    for (const fn of [judge,relay,collect]) expect(fn).not.toHaveBeenCalled();
+  });
+  it("requires the assigned evaluator, canonical delivery, removal, and an exact independent payment",async()=>{
+    for (const change of [
+      ({history})=>{history.evaluator=buyer;}, ({history})=>{history.issued=true;},
+      ({before})=>{before.evaluator=evaluator;}, ({before})=>{before.issued=true;},
+      ({submitted})=>{submitted.logs=[];}, ({submitted})=>{submitted.blockHash=digest("orphaned");},
+      ({submitted})=>{submitted.status="reverted";}, ({submitted})=>{submitted.transactionHash=digest("other");},
+      ({s})=>{s.task.deliverable=digest("other file");}, ({s})=>{s.task.worker=pool;},
+      ({s})=>{s.task.reward=999n;}, ({s})=>{s.task.stakeRequired=true;},
+      ({s})=>{s.verdict.issued=true;}, ({s})=>{s.config.evaluator=evaluator;},
+      ({j})=>{j.message="Unrelated hold";}, ({j})=>{j.agreement.mode="bounty";},
+      ({j})=>{j.judgments=[{milestone:"started"}];}, ({j})=>{j.phase="tracked";},
+      ({r})=>{r.blockNumber=21n;}, ({r})=>{r.blockHash=digest("orphaned");},
+    ] as Array<(e:ReturnType<typeof fileHold>)=>void>) {
+      const e=fileHold(); change(e);
+      expect(await externalSettlement(e.j,e.lookup,e.reads,e.claim)).toBeUndefined();
+    }
+    const e=fileHold();
+    e.r.logs.pop();
+    await expect(externalSettlement(e.j,e.lookup,e.reads,e.claim)).rejects.toThrow(/OUSD receipt/);
+  });
   it("checks one overdue bounty per tick, leaving failed lookups unchanged and moving to the next case",async()=>{
     const jobs=["one","two"].map(key=>({...example().j,id:digest(key)}));
     const before=structuredClone(jobs),save=vi.fn();

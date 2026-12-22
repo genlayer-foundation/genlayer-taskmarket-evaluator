@@ -335,6 +335,8 @@ describe("participant appeal notices", () => {
     try {
       const job: Job = JSON.parse(readFileSync("examples/taskmarket/settled-pilot.json","utf8"));
       job.phase = "review"; job.message = message;
+      const {tx,recipient,units}=job.settlement!;
+      const settlement={...job.settlement!,transfers:[{role:"worker" as const,recipient,units}]};
       delete job.settlement; delete job.decision; delete job.evidence;
       job.judgments = [];
       const io = {base:"https://court.example",now:Date.now,publish:vi.fn(async (_record:LiveCase) => {}),
@@ -346,6 +348,15 @@ describe("participant appeal notices", () => {
       const record = io.publish.mock.calls[0][0];
       expect(record.milestones[0].status).toBe(status);
       expect(JSON.stringify(record)).not.toContain("private context");
+      job.phase="settled"; job.settledOutsideCourt=true; job.settlement=settlement;
+      await notices.update(job); await notices.update(job); await notices.drain();
+      expect(io.publish).toHaveBeenCalledTimes(2);
+      const paid=io.publish.mock.lastCall![0];
+      expect(paid).toMatchObject({phase:"settled",settlement:{tx,transfers:settlement.transfers}});
+      expect(paid.milestones[0].status).toBe(status);
+      expect(paid.milestones[0].tx).toBeUndefined();
+      expect(paid.evaluatorVerdict).toBeUndefined();
+      expect(JSON.stringify(paid)).not.toContain("private context");
       expect(io.observe).not.toHaveBeenCalled();
       expect(io.send).not.toHaveBeenCalled();
     } finally {db.close();}

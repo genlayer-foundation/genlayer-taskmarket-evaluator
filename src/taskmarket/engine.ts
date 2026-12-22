@@ -115,7 +115,10 @@ function paymentCheckDue(job:Job) {
 async function reconcilePayment(job:Job, p:Ports, persist:()=>void) {
   if (!p.externalSettlement || !paymentCheckDue(job)) return false;
   nextPaymentCheck.set(job.id, Date.now()+300_000);
-  const payment = await p.externalSettlement(job,evidence.indexedSettlement).catch(()=>undefined);
+  const binding = job.evidence ? undefined : {
+    evaluator:p.wallet, submission:p.claimSubmission ?? evidence.currentClaimSubmission,
+  };
+  const payment = await p.externalSettlement(job,evidence.indexedSettlement,undefined,binding).catch(()=>undefined);
   if (!payment) return false;
   Object.assign(job,payment,{settledOutsideCourt:true,phase:"settled"});
   nextPaymentCheck.delete(job.id);

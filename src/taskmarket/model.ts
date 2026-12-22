@@ -224,6 +224,15 @@ export type Job = {
   verdictCursor?: string;
 };
 export class Review extends Error {}
+
+// Only these collection errors may be published. Keep arbitrary journal text private.
+export function claimFileStatus(message?: string) {
+  switch (message) {
+    case "Submission exceeds text budget": return "Submission exceeds 48 KiB";
+    case "Unsupported submission media type": return "Unsupported submission format";
+    case "Submission contains invalid UTF-8": return "Invalid UTF-8 submission";
+  }
+}
 export const finalWithoutScore = new Set(["Finalized consensus did not accept the ruling", "Finalized deployment did not execute successfully"]);
 export const incompleteRanking = "A bounty jury ended without a verified score. The court cannot rank every eligible entry.";
 export function compareSubmissions(a: Evidence, b: Evidence) {
