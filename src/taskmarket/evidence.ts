@@ -13,6 +13,7 @@ import {
   Review,
   bountyEntryIssues,
   compareSubmissions,
+  isImagePolicy,
   type BountyEntryIssue,
   type Evidence,
   type Job,
@@ -312,7 +313,7 @@ async function readSubmission(job: Job, t: Awaited<ReturnType<typeof validatedTa
   if (!typed && allowLinks && (artifacts.length !== sub.artifacts.length || new Set(artifacts.map(a => a.id)).size !== artifacts.length))
     throw new Review("Public artifact index differs from the submitted manifest");
   let entryIssue: BountyEntryIssue | undefined;
-  const formats = entries.map(e => job.imagePolicy === "still-images/v1" ? imageFormat(e) : undefined);
+  const formats = entries.map(e => isImagePolicy(job.imagePolicy) ? imageFormat(e) : undefined);
   const imageCount = formats.filter(Boolean).length;
   if (imageCount > maxImages || entries.reduce((sum,e,i)=>sum+(formats[i]?e.sizeBytes:0),0)>maxImageBytes)
     entryIssue = bountyEntryIssues.media;

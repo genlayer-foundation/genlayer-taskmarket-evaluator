@@ -3,7 +3,7 @@ import pytest
 from .conftest import model_reply
 
 PROGRAM = "contracts/taskmarket_research.py"
-META = {"rubric_version":"taskmarket-posted-brief-v1", "comparison_policy":"public-research/v3",
+META = {"rubric_version":"taskmarket-posted-brief-v1", "comparison_policy":"public-research/v4",
         "ranked_bounty":True, "decision_policy":"pass-fail"}
 DOC = "https://docs.genlayer.com/start"
 URL = "https://docs.genlayer.com/next"
@@ -116,6 +116,37 @@ def test_worker_omission_differs_from_outage(direct_vm,direct_deploy,status):
 def test_no_web_needed(direct_vm,direct_deploy):
     direct_vm.mock_llm("Choose your next step",model_reply(response()))
     contract=deploy(direct_deploy,"Translate hello into French.","Bonjour")
+    assert contract.get_result()["verdict"]=="approve"
+    assert contract.get_web_evidence()["reads"]==[]
+
+
+@pytest.mark.parametrize("brief", [
+    "Every factual claim (release/update date, pricing, features) is supported by a cited official source link.",
+    "Each claim must be backed by an official source.",
+    "All facts must be supported by cited primary sources.",
+])
+def test_required_public_support_cannot_pass_as_file_only(direct_vm,direct_deploy,brief):
+    direct_vm.mock_web(URL, {"status":200, "body":FACT})
+    direct_vm.mock_llm('"remaining_reads": 5',model_reply(response(["P1.1"])))
+    direct_vm.mock_llm("Distinct pages cited 0, need at least 1",model_reply({"read":[1]}))
+    direct_vm.mock_llm("Choose your next step",model_reply(response(reason="Self-contained brief.")))
+    contract=deploy(direct_deploy,brief,FACT+" "+URL)
+    assert contract.get_result()["verdict"]=="approve"
+    assert contract.get_web_evidence()["citations"]=={"P1.1":[URL,FACT]}
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert direct_vm.run_validator()
+    assert not direct_vm.run_validator(leader_result={
+        "card":response(), "reads":[], "failed":[], "cited":{}})
+
+
+@pytest.mark.parametrize("brief", [
+    "Summarize the facts. Official sources are optional.",
+    "Each claim must be supported by the attached file.",
+    "Every claim need not be supported by an official source.",
+])
+def test_no_implicit_source_requirement(direct_vm,direct_deploy,brief):
+    direct_vm.mock_llm("Choose your next step",model_reply(response()))
+    contract=deploy(direct_deploy,brief,FACT)
     assert contract.get_result()["verdict"]=="approve"
     assert contract.get_web_evidence()["reads"]==[]
 

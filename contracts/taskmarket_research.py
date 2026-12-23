@@ -404,6 +404,10 @@ def normalize(raw, floor, required):
 
 
 def proof_required(text):
+    # The buyer requires factual support. A document listing links alone cannot prove it.
+    if re.search(r"(?im)(?:^|[.:;])[ \t]*(?:(?:[-*•]|\d+[.)])\s*)?(?:each|every|all)\s+(?:factual\s+)?(?:claims?|facts?)"
+                 r"(?:\s*\([^()]{1,160}\))?\s+(?:is|are|must be)\s+(?:supported|backed) by (?:an? )?(?:cited )?(?:official|primary|public) sources?\b", text):
+        return True
     return bool(re.search(r"(?i)\b(?:verif(?:y|iable|ied) (?:each |every |the )?(?:url|link|source|page|receipt|payment|merge)|working (?:links|urls)|(?:merged|credited) (?:pr|pull request)|check (?:each |every )?fact against|(?:verify|check|compare) .{0,80}against (?:the |its )?(?:actual |official )?(?:networks |public )?(?:table|source|documentation|record)|read (?:only )?https://|match (?:what )?the cited source)\b", text))
 
 
@@ -602,7 +606,7 @@ class TaskmarketResearch(gl.contract.Contract):
             submission = decode_submission(submission)
         self.task_spec, self.submission, self.rubric, self.metadata_json = task_spec, submission, rubric, metadata_json
         meta = json.loads(metadata_json)
-        if (meta.get("comparison_policy") != "public-research/v3" or meta.get("decision_policy") != "pass-fail" or
+        if (meta.get("comparison_policy") != "public-research/v4" or meta.get("decision_policy") != "pass-fail" or
                 meta.get("rubric_version") != "taskmarket-posted-brief-v1" or "web" in meta or "faucet_report" in meta):
             raise gl.vm.UserError("Expected automatic public evidence terms")
         files = json.loads(submission)

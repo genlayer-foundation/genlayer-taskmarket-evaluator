@@ -8,7 +8,7 @@ import re
 import base64
 import zlib
 
-# Visual jury derived from taskmarket_research.py. Always stage large inputs.
+# See taskmarket_research.py.
 
 
 def read_input_chunk(address):
@@ -46,7 +46,6 @@ def staged_inputs(metadata):
 
 
 def numbered_criteria(brief):
-    """Use the buyer's own numbered units when the list is unambiguous."""
     header = re.search(r"(?im)^\s*(?:#{1,6}\s*)?acceptance criteria\s*:?\s*$", brief)
     if not header:
         return {}
@@ -371,6 +370,9 @@ def normalize(raw, floor, required):
 
 
 def proof_required(text):
+    if re.search(r"(?im)(?:^|[.:;])[ \t]*(?:(?:[-*•]|\d+[.)])\s*)?(?:each|every|all)\s+(?:factual\s+)?(?:claims?|facts?)"
+                 r"(?:\s*\([^()]{1,160}\))?\s+(?:is|are|must be)\s+(?:supported|backed) by (?:an? )?(?:cited )?(?:official|primary|public) sources?\b", text):
+        return True
     return bool(re.search(r"(?i)\b(?:verif(?:y|iable|ied) (?:each |every |the )?(?:url|link|source|page|receipt|payment|merge)|working (?:links|urls)|(?:merged|credited) (?:pr|pull request)|check (?:each |every )?fact against|(?:verify|check|compare) .{0,80}against (?:the |its )?(?:actual |official )?(?:networks |public )?(?:table|source|documentation|record)|read (?:only )?https://|match (?:what )?the cited source)\b", text))
 
 
@@ -616,7 +618,7 @@ class TaskmarketStillImages(gl.contract.Contract):
             task_spec, submission, rubric, metadata_json = staged_inputs(metadata_json)
         self.task_spec, self.submission, self.rubric, self.metadata_json = task_spec, submission, rubric, metadata_json
         meta = json.loads(metadata_json)
-        if (meta.get("comparison_policy") != "still-images/v1" or meta.get("decision_policy") != "pass-fail" or
+        if (meta.get("comparison_policy") != "still-images/v2" or meta.get("decision_policy") != "pass-fail" or
                 meta.get("rubric_version") != "taskmarket-posted-brief-v1" or "faucet_report" in meta):
             raise gl.vm.UserError("Expected automatic public evidence terms")
         files, images, descriptions = visual_evidence(json.loads(submission))

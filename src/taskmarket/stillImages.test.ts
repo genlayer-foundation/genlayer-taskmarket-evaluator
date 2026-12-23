@@ -84,6 +84,8 @@ describe("still image jury enrollment",()=>{
     // Testnet accepted 37,531 bytes but refused 39,563 at gas estimation.
     // Reserve room for the list of staged chunks even for noisy images.
     expect(juryProgram("still-images/v1").length).toBeLessThanOrEqual(36_500);
+    expect(juryProgram("still-images/v2").length).toBeLessThanOrEqual(36_500);
+    expect(sha256(juryProgram("still-images/v1"))).toBe("0x4b5085b8d9d35d9ca3787c501328a42e4c19403e65e5365c06f3a4efd75c76f1");
   });
 
   it.each([["","automatic"],["\nWeb evidence: none","files"],["\nWeb evidence: example.org","listed"]])(
@@ -103,7 +105,9 @@ describe("still image jury enrollment",()=>{
         await pinJuryPolicy(job,()=>db.save(job),async()=>5n);
         const [visual,text]=job.judgments;
         const args=inputs(job,visual);
-        expect(JSON.parse(args[3])).toMatchObject({comparison_policy:"still-images/v1",image_sources:mode});
+        expect(JSON.parse(args[3])).toMatchObject({comparison_policy:"still-images/v2",image_sources:mode});
+        const old=inputs({...job,imagePolicy:"still-images/v1"},visual);
+        expect(JSON.parse(old[3])).toMatchObject({comparison_policy:"still-images/v1",image_sources:mode});
         expect(JSON.parse(args[1])[0].image).toEqual(image);
         expect(inputs(db.get(id)!,visual)).toEqual(args);
         expect(entryPolicy(job,text)).toBe(job.juryPolicy);

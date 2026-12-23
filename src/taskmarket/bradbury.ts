@@ -16,7 +16,7 @@ import {
   type Address,
   type Hash,
 } from "viem";
-import { address, commitment, entryEvidence, mainnet, Review, rulingSchema, type Job, type Judgment } from "./model.js";
+import { address, commitment, entryEvidence, isImagePolicy, mainnet, Review, rulingSchema, type Job, type Judgment } from "./model.js";
 import { juryCall, journalEnvelope, minedEnvelope, refreshDeployment, reservedDeployment } from "./juryEnvelope.js";
 import { deploymentInputs, matchesOriginalStream, stageJuryInputs, stagedDescriptor, type ReadInputCode } from "./juryInputs.js";
 export { deploymentInputs } from "./juryInputs.js";
@@ -38,15 +38,17 @@ const juryPrograms = {
   "document-ranking/v1": documentRankingCode,
   "public-research/v1": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v1.py", contracts))),
   "public-research/v2": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v2.py", contracts))),
-  "public-research/v3": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
-  "still-images/v1": readFileSync(fileURLToPath(new URL("taskmarket_still_images.py", contracts))),
+  "public-research/v3": readFileSync(fileURLToPath(new URL("legacy/taskmarket_research_v3.py", contracts))),
+  "public-research/v4": readFileSync(fileURLToPath(new URL("taskmarket_research.py", contracts))),
+  "still-images/v1": readFileSync(fileURLToPath(new URL("legacy/taskmarket_still_images_v1.py", contracts))),
+  "still-images/v2": readFileSync(fileURLToPath(new URL("taskmarket_still_images.py", contracts))),
   "faucet-ranking/v1": readFileSync(fileURLToPath(new URL("taskmarket_faucet_ranking.py", contracts))),
 } satisfies Record<NonNullable<Job["juryPolicy"] | Job["imagePolicy"]>, Buffer>;
 export function juryProgram(policy: Job["juryPolicy"] | Job["imagePolicy"]) {
   return policy ? juryPrograms[policy] : code;
 }
 function isResearch(policy: Job["juryPolicy"]) {
-  return policy === "public-research/v1" || policy === "public-research/v2" || policy === "public-research/v3";
+  return policy === "public-research/v1" || policy === "public-research/v2" || policy === "public-research/v3" || policy === "public-research/v4";
 }
 const deploymentEvents = parseAbi([
   "event CreatedTransaction(bytes32 indexed txId,uint256 txSlot)",
@@ -56,14 +58,14 @@ const deploymentEvents = parseAbi([
 // never change the program or comparison rules for another participant.
 export function entryPolicy(job: Job, j: Judgment) {
   if (!entryEvidence(job,j).files.some(f=>f.image)) return job.juryPolicy;
-  if (job.imagePolicy !== "still-images/v1" || job.faucetReportUrl)
+  if (!isImagePolicy(job.imagePolicy) || job.faucetReportUrl)
     throw new Review("Image evidence requires an enrolled still image policy");
   return job.imagePolicy;
 }
 export function inputs(job: Job, j: Judgment) {
   const e = entryEvidence(job, j);
   const policy = entryPolicy(job,j);
-  const visual = policy === "still-images/v1";
+  const visual = isImagePolicy(policy);
   const milestone = j.entryTx ? job.agreement.milestones[0] : job.agreement.milestones.find((m) => m.id === j.milestone)!;
   const metadata = {
     rubric_version: job.agreement.rubricVersion,
@@ -385,7 +387,7 @@ export async function bradbury(privateKey: Hash) {
       let payload = original?.args ?? deploymentInputs(args);
       // The larger scorecard plus even a small inline brief can exceed Orbit's
       // deployment gas limit. Staging binds the same four arguments by hash.
-      const stage = policy === "still-images/v1" || isResearch(job.juryPolicy) || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
+      const stage = isImagePolicy(policy) || isResearch(job.juryPolicy) || job.juryPolicy === "proposal-review/v3" || job.juryPolicy === "proposal-review/v4" || j.inputUpload ||
         payload.reduce((sum,arg) => sum + Buffer.byteLength(arg), 0) > 4000;
       if (!original && stage) {
         const staged = await stageJuryInputs(args,j,save,deadlineMs,account,broadcaster);

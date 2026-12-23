@@ -182,9 +182,13 @@ export type RequesterResolution = {
   workerFeeUnits: string;
   workerStakeReturnUnits?: string;
 };
-type ResearchPolicy = "public-research/v1" | "public-research/v2" | "public-research/v3";
+type ResearchPolicy = "public-research/v1" | "public-research/v2" | "public-research/v3" | "public-research/v4";
+type ImagePolicy = "still-images/v1" | "still-images/v2";
+export function isImagePolicy(policy: unknown): policy is ImagePolicy {
+  return policy === "still-images/v1" || policy === "still-images/v2";
+}
 export type Job = {
-  imagePolicy?: "still-images/v1";
+  imagePolicy?: ImagePolicy;
   researchPolicy?: ResearchPolicy;
   faucetReportUrl?: string;
   faucetArchive?: {cutoffUTC: string; sha256: string};

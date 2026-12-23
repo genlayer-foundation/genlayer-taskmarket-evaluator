@@ -12,7 +12,7 @@ JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQY
 IMAGE = {"name":"work.png", "text":"", "image":{"source":"png","width":8,"height":8,
          "previewWidth":8, "previewHeight":8, "jpeg":JPEG,
          "sha256":hashlib.sha256(base64.b64decode(JPEG)).hexdigest()}}
-META = {"rubric_version":"taskmarket-posted-brief-v1","comparison_policy":"still-images/v1",
+META = {"rubric_version":"taskmarket-posted-brief-v1","comparison_policy":"still-images/v2",
         "ranked_bounty":True,"decision_policy":"pass-fail","image_sources":"files"}
 
 
@@ -41,6 +41,24 @@ def test_review_image_and_caption(direct_vm, direct_deploy, status, score, verdi
     direct_vm.clear_mocks()
     direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":False}))
     assert not direct_vm.run_validator()
+
+
+def test_factual_brief_with_image_still_needs_public_support(direct_vm, direct_deploy):
+    brief="Every factual claim (release/update date, pricing, features) is supported by a cited official source link."
+    source="https://example.org/plan"
+    files=[IMAGE, {"name":"brief.txt","text":"The plan is free. "+source}]
+    direct_vm.mock_web(source, {"status":200, "body":"The plan is free."})
+    card={"status":"pass","score":100,"confidence":95,"reason":"Price matches the official site."}
+    direct_vm.mock_llm('"remaining_reads": 5',model_reply({
+        **card,"checks":[{"fact":"The plan is free.","refs":["P1.1"]}]}))
+    direct_vm.mock_llm('"minimum_pages_for_pass": 1',model_reply({"read":[1]}))
+    direct_vm.mock_llm("Choose your next step",model_reply(card))
+    contract=direct_deploy(PROGRAM,brief,json.dumps(files),"Grade the submission",
+                           json.dumps({**META,"image_sources":"automatic"}))
+    assert contract.get_result()["verdict"]=="approve"
+    assert contract.get_web_evidence()["reads"]==[[source]]
+    direct_vm.mock_llm("Review the proposed decision",model_reply({"fair":True}))
+    assert direct_vm.run_validator()
 
 
 def test_visual_with_restricted_public_reference(direct_vm, direct_deploy):

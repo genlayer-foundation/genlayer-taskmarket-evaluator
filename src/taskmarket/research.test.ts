@@ -35,7 +35,7 @@ describe("automatic evidence enrollment",()=>{
       const job=db.get(id)!;
       expect(!!job.imagePolicy).toBe(preview.eligible && preview.stillImages);
       await pinJuryPolicy(job,()=>db.save(job),async()=>5n);
-      expect(db.get(id)?.juryPolicy==="public-research/v3").toBe(automatic);
+      expect(db.get(id)?.juryPolicy==="public-research/v4").toBe(automatic);
       expect(job.fundedJuryRotations).toBe(5);
     } finally {db.close();}
   });
@@ -86,7 +86,7 @@ describe("automatic evidence enrollment",()=>{
       await pinJuryPolicy(pinned,()=>{throw Error("unexpected rewrite");},async()=>10n);
       expect(inputs(pinned,j)).toEqual(before);
       expect(JSON.parse(before[3])).not.toHaveProperty("taskReference");
-      for (const juryPolicy of ["public-research/v1","public-research/v2","public-research/v3"] as const) {
+      for (const juryPolicy of ["public-research/v1","public-research/v2","public-research/v3","public-research/v4"] as const) {
         expect(JSON.parse(inputs({...pinned,juryPolicy},j)[3])).toMatchObject({taskReference:"TSK-ABCDEF12",comparison_policy:juryPolicy});
       }
     } finally {db.close();}
