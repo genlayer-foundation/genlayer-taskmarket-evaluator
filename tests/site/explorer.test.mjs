@@ -10,6 +10,42 @@ function element(tag) {
 }
 afterEach(()=>{ vi.unstubAllGlobals(); vi.resetModules(); });
 
+it.each(["index", "live"])("dates and orders an undelivered claim by its deadline from the %s", async source=>{
+  const hash=n=>"0x"+n.repeat(64);
+  const deadline="2026-12-05T16:36:05.000Z", closed=Date.parse(deadline)/1000;
+  const claim={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",id:hash("1"),
+    phase:"tracked",brief:"Earlier claim",updatedAt:"2026-12-24T20:42:46.089Z",rewardUnits:"10",
+    rulings:[{milestone:"Delivery",rubric:"Read the guide",priceUnits:"10"}]};
+  if(source==="index")claim.submissionClosedAt=closed;
+  const live={network:claim.network,id:claim.id,phase:"tracked",submissionClosedAt:closed,
+    milestones:[{milestone:"Delivery",status:"No submission received"}]};
+  const paid={network:claim.network,venue:claim.venue,rulingNetwork:claim.rulingNetwork,id:hash("2"),
+    completedAt:"2026-12-23T11:49:52.000Z",brief:"Recent payment",settlementTx:hash("3"),
+    settlementKind:"payment",amountUnits:"10",verdict:"approve",
+    rulings:[{...claim.rulings[0],tx:hash("4"),result:"approve",reason:"Passed"}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:""});
+  const interval=vi.fn();
+  vi.stubGlobal("setInterval",interval);
+  vi.stubGlobal("fetch",async url=>url==="/completed.json"
+    ? {ok:true,json:async()=>({version:1,evaluations:[paid],inProgress:[claim]})}
+    : {ok:source==="live",json:async()=>live});
+  await import("../../site/assets/explorer.mjs");
+  const cards=roots.get("#records");
+  await vi.waitFor(()=>expect(JSON.stringify(cards)).toContain("awaiting buyer action"));
+  const dates=()=>cards.querySelectorAll("time").map(t=>t.dateTime);
+  expect(dates()).toEqual([paid.completedAt,deadline]);
+  expect(cards.children[1].querySelector("time").textContent).toBe("December 5, 2026");
+  if(source==="live"){
+    delete live.submissionClosedAt;
+    live.milestones[0].status="Awaiting submission";
+    await interval.mock.calls[0][0]();
+    expect(dates()).toEqual([claim.updatedAt,paid.completedAt]);
+    expect(cards.children[0].querySelector("h2").textContent).toBe("Awaiting submission");
+  }
+});
+
 it("shows a verified claim file limit before any jury and links to the escrow",async()=>{
   const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",
     id:"0x"+"1".repeat(64),brief:"Deliver Markdown or PDF",phase:"review",rewardUnits:"1000000",updatedAt:"2026-12-15T10:00:00Z",

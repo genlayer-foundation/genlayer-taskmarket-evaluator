@@ -147,12 +147,11 @@ function milestones(row, snapshot) {
   });
 }
 
-function caseCard(row, stage, ms, inProgress, stale, expanded, submissionClosedAt, note) {
+function caseCard({row, stage, ms, inProgress, stale, submissionClosedAt, note, timestamp}, expanded) {
   const network = networks[row.network], key = caseKey(row);
   const card = element("article", undefined, "case");
   card.dataset.key = key;
   const meta = element("div", undefined, "case-meta");
-  const timestamp = row.settlementTx ? row.completedAt : row.updatedAt;
   const time = element("time", date.format(new Date(timestamp)));
   time.dateTime = timestamp;
   const buyerAction = stage === "awaiting_buyer";
@@ -326,10 +325,18 @@ function render() {
     const submissionClosedAt = (snapshot || row).submissionClosedAt;
     const stage = final || juryStage(snapshot?.phase || row.phase, ms, submissionClosedAt);
     const inProgress = row.active && !final && !["awaiting_buyer", "expired", "cancelled", "window_closed", "no_verdict"].includes(stage);
-    if (!decision || decision === stage || (decision === "in_progress" && inProgress))
-      visible.push({row, stage, ms, inProgress, submissionClosedAt, note:deliveryNote(matchesDecision ? delivery : snapshot),
+    if (!decision || decision === stage || (decision === "in_progress" && inProgress)) {
+      // Rechecking escrow can change updatedAt long after the worker missed delivery.
+      // Use the deadline only while the live case still reports a missed submission.
+      const missed = stage === "awaiting_buyer" && new Date(submissionClosedAt * 1000);
+      const timestamp = missed && Number.isFinite(missed.getTime()) ? missed.toISOString() :
+        row.settlementTx ? row.completedAt : row.updatedAt;
+      visible.push({row, stage, ms, inProgress, submissionClosedAt, timestamp, note:deliveryNote(matchesDecision ? delivery : snapshot),
         stale: staleLive.has(caseKey(row)) || ms.some(m => m.refreshPending)});
+    }
   }
+  const activity = item => Date.parse(item.timestamp ?? item.row.updatedAt);
+  visible.sort((a,b) => activity(b) - activity(a));
   clear.hidden = !["q","venue","network","verdict","case"].some(k => params.get(k));
   const signature = JSON.stringify([params.toString(), incomplete, visible]);
   if (signature === lastRender) return;
@@ -338,9 +345,9 @@ function render() {
   statusLine.textContent = visible.length ? visible.length + (visible.length === 1 ? " record" : " records") :
     clear.hidden ? "No enrolled cases yet." : "No cases match these filters.";
   if (incomplete) statusLine.textContent += " Some case summaries are temporarily unavailable.";
-  records.replaceChildren(...visible.map(({row, stage, ms, inProgress, stale, submissionClosedAt, note}) =>
-    row.unavailable ? unavailableCard(row) : row.reasonCode ? postingCard(row) :
-      caseCard(row, stage, ms, inProgress, stale, expanded.has(caseKey(row)), submissionClosedAt, note)));
+  records.replaceChildren(...visible.map(item =>
+    item.row.unavailable ? unavailableCard(item.row) : item.row.reasonCode ? postingCard(item.row) :
+      caseCard(item, expanded.has(caseKey(item.row)))));
 }
 
 function filter() {
@@ -412,7 +419,7 @@ async function readIndex() {
     }
   }
   incomplete = partial;
-  cases = rows.sort((a,b) => Date.parse(b.completedAt || b.updatedAt) - Date.parse(a.completedAt || a.updatedAt));
+  cases = rows;
   const active = new Set(cases.filter(r => r.active || r.pendingDelivery).map(caseKey));
   for (const key of live.keys()) if (!active.has(key)) live.delete(key);
   for (const key of nextLiveCheck.keys()) if (!active.has(key)) nextLiveCheck.delete(key);
