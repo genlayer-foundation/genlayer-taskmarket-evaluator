@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@account-kit/infra": "^4.88.2",
-    "@lucid-agents/taskmarket": "1.52.0",
+    "@lucid-agents/taskmarket": "1.94.0",
     "@virtuals-protocol/acp-node-v2": "^0.1.2",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",

@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
 import {
   createPublicClient,
   http,
@@ -608,7 +609,10 @@ export async function cli(
   key?: string,
   home = process.env.TASKMARKET_HOME,
 ): Promise<unknown> {
-  const executable = createRequire(import.meta.url).resolve("@lucid-agents/taskmarket/dist/index.js");
+  // The CLI exports its manifest, but its dist directory is private.
+  const load = createRequire(import.meta.url);
+  const manifest = load.resolve("@lucid-agents/taskmarket/package.json");
+  const executable = resolve(dirname(manifest), load(manifest).bin.taskmarket);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     TASKMARKET_HOME: home,
