@@ -27,7 +27,10 @@ import { bradburyDeployment, bradburyEndpoint, createBradburyClient, fundedJuryR
 
 const contracts = new URL("../../contracts/", import.meta.url.replace("/dist/src/", "/src/"));
 export const code = readFileSync(fileURLToPath(new URL("acp_evaluator.py", contracts)));
-const scorecardCode = readFileSync(fileURLToPath(new URL("taskmarket_scorecard.py", contracts)));
+// Stay below Orbit's deployment gas limit even with staged inputs. Keep
+// the GenVM dependency header and line numbers. Replacements use original bytes.
+const scorecardCode = Buffer.from(readFileSync(fileURLToPath(new URL("taskmarket_scorecard.py", contracts)), "utf8")
+  .replace(/^[ \t]+#.*$/gm, ""));
 const documentRankingCode = readFileSync(fileURLToPath(new URL("taskmarket_document_ranking.py", contracts)));
 const scorecardPolicy = readFileSync(fileURLToPath(new URL("scorecard-policy.json", contracts)), "utf8");
 const juryPrograms = {

@@ -91,11 +91,33 @@ def scoring_context(submission, facts):
     texts = texts or [submission]
     context = {"json_blocks": [], "days_from_submission": {}}
     evidence = {"C." + key: json.dumps(value, ensure_ascii=False) for key, value in facts.items()}
+    counts = 0
     for i, text in enumerate(texts, 1):
+        # Literal whitespace counts, never content judgments. Skip escaped
+        # delimiters and inline code, whose cell boundaries can be ambiguous.
+        rows = {}
+        for n, line in enumerate(text.splitlines(), 1):
+            if counts == 64:
+                break
+            line = line.strip()
+            if line.startswith("|") and line.endswith("|") and "\\" not in line and "`" not in line:
+                cells = line[1:-1].split("|")
+                if 2 <= len(cells) <= 16 and any(c.isalnum() for c in line):
+                    rows[str(n)] = [len(c.split()) for c in cells]
+                    counts += 1
+        if rows:
+            evidence[f"checks.F{i}.words"] = json.dumps(rows)
         # IDs let a leader cite exact submitted bytes without transcribing Markdown,
         # escaped JSON or long URLs. Both leader and validators derive the same IDs.
-        for start in range(0, len(text), 480):
-            evidence[f"F{i}.{1 + start // 480}"] = text[start:start + 480]
+        start, part = 0, 1
+        while start < len(text):
+            end = min(start + 480, len(text))
+            if end < len(text):
+                cut = text.rfind("\n", start, end)
+                if cut >= start:
+                    end = cut + 1
+            evidence[f"F{i}.{part}"] = text[start:end]
+            start, part = end, part + 1
         for block in re.findall(r"(?ims)^[ \t]*`{3}json[ \t]*\r?\n(.*?)^[ \t]*`{3}[ \t]*\r?$", text):
             if len(context["json_blocks"]) >= 32:
                 break
@@ -167,7 +189,10 @@ def compact_assessment(text):
         if not sep or name not in ("F", "GRADE", "CONFIDENCE", "WHY", "RULE", "POINTS"):
             continue
         if name == "F":
-            condition, status, kind, refs = [part.strip() for part in body.split("|")]
+            parts = [part.strip() for part in body.split("|")]
+            if len(parts) != 4:
+                raise ValueError("Expected condition|status|file or outside|evidence IDs")
+            condition, status, kind, refs = parts
             if kind not in ("outside", "file"):
                 raise ValueError("Unknown evidence type")
             raw["requirements"].append({"condition":condition, "status":status, "external":kind == "outside",
@@ -388,6 +413,11 @@ class TaskmarketFileClaim(gl.contract.Contract):
             scoring_input = {"task":task_spec, "rubric":rubric, "posted_criteria":criteria,
                              "submitted_file_passages":{k:v for k,v in evidence.items() if k.startswith("F")},
                              "verified_case_facts_and_checks":{k:v for k,v in evidence.items() if not k.startswith("F")}}
+            scoring_input["file_format"] = ("Concatenate consecutive Fi.n excerpts verbatim. Excerpt breaks "
+                "are added by the court, never formatting defects in the original file.")
+            if any(k.endswith(".words") for k in evidence):
+                scoring_input["counts"] = ("checks.Fi.words gives whitespace counts per cell by file line, "
+                    "including headers. Use the original text to identify data rows and check for skipped rows.")
 
 
             def grade_evidence():
@@ -405,6 +435,9 @@ class TaskmarketFileClaim(gl.contract.Contract):
                     "\nFor outside conditions, a URL or first-party assertion cannot establish the fact. Use "
                     "unproven unless the file demonstrates a concrete contradiction. For document and proof "
                     "conditions judge the actual submitted text and case facts. Require only what the buyer asked for.")
+                instruction += ("\nUse distinct condition names (max 200 characters), no repeated D labels. "
+                                "Use boolean external and a list of IDs for refs. Check every numeric constraint "
+                                "explicitly, citing counts for length limits. Inspect content separately.\n")
                 prompt = instruction + evidence_text
                 prompt += "\nEnd of evidence. Return the jury scorecard JSON with requirements, grade, confidence and reasoning."
                 def compile_assessment(raw):
@@ -436,22 +469,31 @@ class TaskmarketFileClaim(gl.contract.Contract):
                     return result
 
                 first_error = ""
-                for attempt in range(2):
+                for attempt in range(3):
                     raw = None
                     try:
-                        if attempt == 0:
+                        if attempt != 1:
                             raw = unpack_assessment(gl.nondet.exec_prompt(prompt, response_format="json"))
                         else:
                             raw = unpack_assessment(gl.nondet.exec_prompt(prompt))
                         return compile_assessment(raw)
                     except Exception as error:
-                        if attempt:
+                        if attempt == 1:
+                            # Never guess a missing field or suppress a failed condition.
+                            # Rebuild from the original evidence with the same checks.
+                            prompt = ("Rebuild the entire scorecard as JSON. Discard both malformed drafts. "
+                                      "Return every required finding exactly once. No pipe format.\n"
+                                      + instruction + evidence_text + "\nEnd of evidence. Return only the complete JSON object.")
+                            continue
+                        if attempt == 2:
                             keys = ", ".join(str(k)[:32] for k in list(raw)[:8]) if isinstance(raw, dict) else type(raw).__name__
                             raise gl.vm.UserError("Invalid jury scorecard: " + type(error).__name__ + " " + str(error)[:160] + "; fields: " + keys + "; first: " + first_error)
                         first_error = type(error).__name__ + " " + str(error)[:110]
                         # Keep the repair request internally consistent. Repeating the original
                         # JSON example made real providers ignore the compact output contract.
-                        prompt = evidence_text + "\nEnd of evidence. Correct this error: " + str(error)[:200] + policy["repair"]
+                        prompt = evidence_text + "\nEnd of evidence. Correct this error: " + str(error)[:200] + policy["repair"] + (
+                            "\nEach F line has exactly four pipes. Do not copy table separators. "
+                            "Use a unique short label, a status, file or outside, then IDs or -.")
 
             def fair_proposal(leader_result):
                 def fair_ballot(review_prompt):
