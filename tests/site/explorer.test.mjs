@@ -63,6 +63,8 @@ it("shows a verified claim file limit before any jury and links to the escrow",a
   expect(card).toContain("48 KiB");
   expect(card).toContain("Check escrow status");
   expect(card).toContain("No payment verdict");
+  expect(card).toContain("View case details");
+  expect(card).not.toContain("jury record");
   expect(card).not.toMatch(/Awaiting jury|Jury review complete|Final jury decision|Rejected/);
 });
 
@@ -285,6 +287,13 @@ it.each(["tempo-mainnet","tempo-testnet"])("guides still image assignments on %s
   expect(research).toContain("Check the evidence before funding");
   expect(research).toContain("at most six pages");
   expect(research).not.toMatch(/Select Internet Court|Choose Internet Court|Eligible posting terms/);
+  draft.set("mode","claim");
+  draft.set("brief","Deliver one PDF file named report.pdf.");
+  events.input();
+  const pdf=await submit();
+  expect(pdf).toContain("Check file support before funding");
+  expect(pdf).toContain("choose another evaluator");
+  expect(pdf).not.toMatch(/Select Internet Court|Choose Internet Court/);
   draft.set("brief","Write a two-paragraph summary in English.");
   events.input();
   const updated=await submit();

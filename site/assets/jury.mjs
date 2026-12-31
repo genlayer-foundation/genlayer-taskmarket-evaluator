@@ -99,7 +99,7 @@ const fileIssues = new Map([
 
 export function claimFileIssue(milestones) {
   const status = milestones?.[0]?.status;
-  if (fileIssues.has(status) && milestones.every(m => m.status === status && !m.tx && !m.entryTx && !m.result))
+  if (fileIssues.has(status) && milestones.every(m => m.status === status && !m.tx && !m.entryTx && !m.originalJury && !m.result))
     return fileIssues.get(status);
 }
 
@@ -107,7 +107,7 @@ export function deliveryNote(record) {
   if (!record || record.settlement || record.marketAppeal || record.nativeDispute) return;
   if (record.phase === "review" && !record.bounty && !record.evaluatorVerdict) {
     const issue = claimFileIssue(record.milestones);
-    if (issue) return issue + " No jury started. GIFs, animated files, PDFs, audio and video are unsupported. Check Taskmarket for available actions.";
+    if (issue) return issue + " No jury started, so there is no ruling to appeal. GIFs, animated files, PDFs, audio and video are unsupported. Check Taskmarket for available actions.";
   }
   if (record.evaluatorVerdict && Object.hasOwn(delivery, record.phase))
     return delivery[record.phase] + " Payment is unconfirmed.";

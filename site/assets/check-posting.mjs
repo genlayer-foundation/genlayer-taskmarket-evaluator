@@ -58,6 +58,7 @@ form.addEventListener("submit", async event => {
     result.replaceChildren(node("h2", unsupported ? "Check file support before funding" :
       media ? "Still image submissions" :
       preview.evidenceNotes.length ? "Check the evidence before funding" : "Eligible posting terms"));
+    if (unsupported) result.append(node("p", "Ask for a supported format before posting. If the job requires an unsupported file, choose another evaluator."));
     for (const note of preview.evidenceNotes) result.append(node("p", note));
     if (media && values.get("mode") === "bounty")
       result.append(node("p", "One unsupported attachment makes the whole bounty entry ineligible, even if the entry also includes a written explanation."));

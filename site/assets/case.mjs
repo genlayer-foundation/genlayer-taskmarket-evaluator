@@ -9,6 +9,7 @@ const network = query.get("network"), task = query.get("task");
 const validId = value => /^0x[a-f0-9]{64}$/.test(value || "");
 const statusLine = document.querySelector("#status"), list = document.querySelector("#milestones");
 const page = document.querySelector("#task");
+const guide = document.querySelector(".case-guide");
 function el(tag, text) { const node = document.createElement(tag); node.textContent = text; return node; }
 function link(label, url) { const a = el("a", label); a.href = url; a.className = "text-link"; return a; }
 let last = "", connected = false;
@@ -31,6 +32,7 @@ function render(data) {
   const content = JSON.stringify(data);
   current = data.milestones;
   if (content === last) return;
+  if (guide) guide.hidden = Boolean(claimFileIssue(current));
   last = content;
   const expanded = new Set(Array.from(list.querySelectorAll("details[data-jury-group][open]"), d => d.dataset.juryGroup));
   list.replaceChildren();
@@ -157,7 +159,9 @@ async function refresh() {
     }
   } catch {
     connected = false;
-    statusLine.textContent = last ? "Live updates interrupted. Check the linked Bradbury transaction for the current decision." : "Case data unavailable. Retrying…";
+    statusLine.textContent = !last ? "Case data unavailable. Retrying…" :
+      current.some(m => validId(m.tx)) ? "Live updates interrupted. Check the linked Bradbury transaction for the current decision." :
+      "Live updates interrupted. Check Taskmarket for the latest job status.";
     countdown();
   }
   setTimeout(refresh, 1000);

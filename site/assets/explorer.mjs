@@ -155,10 +155,11 @@ function caseCard({row, stage, ms, inProgress, stale, submissionClosedAt, note, 
   const time = element("time", date.format(new Date(timestamp)));
   time.dateTime = timestamp;
   const buyerAction = stage === "awaiting_buyer";
+  const fileIssue = claimFileIssue(ms);
   let category = inProgress ? "Case in progress" : "Final jury decision";
   if (!inProgress && ms.length && ms.every(m => m.entryIssue)) category = "Bounty eligibility decision";
   if (buyerAction) category = "Escrow pending";
-  if (stage === "no_verdict") category = claimFileIssue(ms) ? "Outside file limits" : "Jury review complete";
+  if (stage === "no_verdict") category = fileIssue ? "Outside file limits" : "Jury review complete";
   if (row.settledBy === "taskmarket") category = row.settlementKind === "refund" ?
     "Buyer refunded on Taskmarket" : "Worker paid on Taskmarket";
   if (["expired", "cancelled", "window_closed"].includes(stage)) category = "Closed without a payment verdict";
@@ -191,7 +192,7 @@ function caseCard({row, stage, ms, inProgress, stale, submissionClosedAt, note, 
   if (row.winner) card.append(element("p", "Jury selection · " + row.winner));
   if (row.rankingProof === "perfect-tiebreak") card.append(element("p", "The selected entry earned 100/100 and arrived before every entry whose jury closed without a score."));
   if (row.bountyDeadline) card.append(element("p", "Taskmarket evaluator deadline · " + new Date(row.bountyDeadline).toUTCString()));
-  if (stale) card.append(element("p", "Showing the last observed jury update. Reconnecting…"));
+  if (stale) card.append(element("p", "Showing the last case update. Reconnecting…"));
   const reasoning = element("div", undefined, "reasons");
   for (const m of ms) {
     if (!m.result?.reasoning || !(m.status === "Finalized" || (m.status === "Accepted" && m.decision))) continue;
@@ -202,7 +203,8 @@ function caseCard({row, stage, ms, inProgress, stale, submissionClosedAt, note, 
   const links = element("div", undefined, "case-links");
   const permalink = "/explorer?case=" + row.id + "&network=" + row.network;
   links.append(link("Link to this case", permalink));
-  links.append(link(inProgress ? "Follow live jury record" : "View jury record", "/case?network=" + row.network + "&task=" + row.id));
+  const caseLink = fileIssue ? "View case details" : inProgress ? "Follow live jury record" : "View jury record";
+  links.append(link(caseLink, "/case?network=" + row.network + "&task=" + row.id));
   if (ms.length === 1)
     for (const receipt of rulingLinks(ms[0])) links.append(link(receipt.label, receipt.url));
   const detail = element("details");

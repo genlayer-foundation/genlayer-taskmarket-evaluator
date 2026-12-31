@@ -14,6 +14,7 @@ describe("case and explorer verdicts", () => {
       expect(deliveryNote({...claim,settlement:{}})).toBeUndefined();
       expect(deliveryNote({...claim,bounty:{}})).toBeUndefined();
       expect(juryStage("review",[{status,tx:"issued"}])).toBe("paused");
+      expect(juryStage("review",[{status,originalJury:"prior"}])).toBe("paused");
     }
     expect(juryStage("review",[{status:"No submission evaluated"}])).toBe("paused");
   });

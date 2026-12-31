@@ -12,7 +12,7 @@ function element(tag) {
 
 async function openCase(record) {
   vi.useFakeTimers();
-  const roots = {"#status":element("p"), "#milestones":element("div"), "#task":element("a")};
+  const roots = {"#status":element("p"), "#milestones":element("div"), "#task":element("a"), ".case-guide":element("section")};
   const doc = new EventTarget();
   doc.querySelector = selector => roots[selector];
   doc.createElement = element;
@@ -24,7 +24,7 @@ async function openCase(record) {
   vi.stubGlobal("fetch",read);
   await import("../../site/assets/case.mjs");
   await vi.advanceTimersByTimeAsync(0);
-  return {status:roots["#status"],list:roots["#milestones"],read};
+  return {status:roots["#status"],list:roots["#milestones"],guide:roots[".case-guide"],read};
 }
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();});
 
@@ -91,6 +91,24 @@ it("shows a later Taskmarket payment on the open claim without attributing it to
   expect(JSON.stringify(list)).toContain("Worker payment · 1 OUSD");
   await vi.advanceTimersByTimeAsync(60_000);
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("offers no appeal or transaction for a file hold and restores the guide if judging starts",async()=>{
+  const record={phase:"review",milestones:[{milestone:"Delivery",status:"Unsupported submission format"}]};
+  const {status,list,guide,read}=await openCase(record);
+  expect(status.textContent).toBe("No payment verdict");
+  expect(guide.hidden).toBe(true);
+  expect(JSON.stringify(list)).toContain("no ruling to appeal");
+  read.mockRejectedValueOnce(new Error("offline"));
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(status.textContent).toContain("Check Taskmarket");
+  expect(status.textContent).not.toContain("Bradbury");
+  expect(guide.hidden).toBe(true);
+  record.phase="evaluating";
+  record.milestones=[{...final,status:"Proposing"}];
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(guide.hidden).toBe(false);
+  expect(JSON.stringify(list)).not.toContain("no ruling to appeal");
 });
 
 it("updates a claim held before judging with its independent payment and keeps the file limit visible",async()=>{
