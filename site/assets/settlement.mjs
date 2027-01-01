@@ -7,7 +7,7 @@ const tx = /^0x[0-9a-f]{64}$/;
 function el(tag,text) {const node=document.createElement(tag);node.textContent=text;return node;}
 function receiptLink(root,label,url) {const node=el("a",label);node.className="text-link";node.href=url;root.append(node);}
 function time(seconds) {return new Date(seconds*1000).toUTCString();}
-export function renderSettlement(root, data, txBase, token) {
+export function renderSettlement(root, data, txBase, token, pendingVerdictRoot = root) {
   const project=data.projectFunding;
   if (project && /^[1-9][0-9]{0,77}$/.test(project.projectId) && tx.test(project.tx)) {
     const section=el("section","");
@@ -26,7 +26,8 @@ export function renderSettlement(root, data, txBase, token) {
     else if (!closed && !d && Date.now()<window.deadline*1000)
       section.append(el("p","Eligible workers may appeal on Taskmarket before "+time(window.deadline)+". Designated resolver · "+window.resolver));
     else section.append(el("p","Taskmarket appeal deadline · "+time(window.deadline)+". Designated resolver · "+window.resolver));
-    root.append(section);
+    // Keep the pending verdict and its Taskmarket deadline visible before expanding payment details.
+    (closed || d ? root : pendingVerdictRoot).append(section);
   }
   if (d && Object.hasOwn(stages,d.status) && tx.test(d.appealTx)) {
     const section=el("section","");

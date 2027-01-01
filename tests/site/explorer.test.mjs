@@ -380,6 +380,39 @@ it("keeps a closed bounty with a proven ranking visible without announcing a pay
   expect(card).not.toContain("paid to the worker");
 });
 
+it.each(["approve","reject"])("distinguishes a later escrow check from the ruling date and shows the pending Taskmarket receipt (%s)",async verdict=>{
+  const hash=n=>"0x"+n.repeat(64);
+  const marketAppeal={evaluatedTx:hash("3"),resolver:"0x"+"0".repeat(40),deadline:1798847876};
+  const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",id:hash("1"),
+    brief:"Delivery",rewardUnits:"1000000",updatedAt:"2027-01-01T02:53:17Z",verdict,marketAppeal,
+    rulings:[{milestone:"Delivery",rubric:"Review",priceUnits:"1000000",tx:hash("2"),result:verdict,reason:"Reviewed"}]};
+  const roots=new Map(["#filters","#status","#records","#retry","#clear"].map(id=>[id,element("div")]));
+  vi.stubGlobal("document",{querySelector:id=>roots.get(id),createElement:element,addEventListener() {}});
+  vi.stubGlobal("location",{search:""});
+  const interval=vi.fn();
+  vi.stubGlobal("setInterval",interval);
+  const feed={version:1,evaluations:[],unsettled:[row]};
+  vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>feed}));
+  await import("../../site/assets/explorer.mjs");
+  const card=()=>roots.get("#records").querySelector("article");
+  await vi.waitFor(()=>expect(card()).toBeDefined());
+  expect(card().querySelector("time").textContent).toBe("Updated January 1, 2027");
+  expect(card().querySelector("time").dateTime).toBe(row.updatedAt);
+  const visible=()=>JSON.stringify(card().children.filter(n=>n.tag!=="details"));
+  const link="https://explore.tempo.xyz/tx/"+marketAppeal.evaluatedTx;
+  expect(visible()).toContain("Earliest settlement time · Fri, 01 Jan 2027 23:57:56 GMT");
+  expect(visible()).toContain(link);
+  expect(JSON.stringify(card().querySelector("details"))).not.toContain(link);
+  feed.unsettled=[];
+  feed.evaluations=[{...row,settlementTx:hash("4"),settlementKind:verdict==="approve"?"payment":"refund",
+    amountUnits:"1000000",completedAt:"2027-01-02T00:02:30Z"}];
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+31000);
+  try { await interval.mock.calls[0][0](); } finally { clock.mockRestore(); }
+  expect(card().querySelector("time").textContent).toBe("January 2, 2027");
+  expect(visible()).not.toContain("Earliest settlement time");
+  expect(JSON.stringify(card().querySelector("details"))).toContain(link);
+});
+
 it("shows the payment blocker on a decided, unsettled bounty only for its actual winning entry",async()=>{
   const h=n=>"0x"+n.repeat(64);
   const row={network:"tempo-mainnet",venue:"taskmarket",rulingNetwork:"bradbury-testnet",mode:"bounty",

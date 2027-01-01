@@ -152,9 +152,11 @@ function caseCard({row, stage, ms, inProgress, stale, submissionClosedAt, note, 
   const card = element("article", undefined, "case");
   card.dataset.key = key;
   const meta = element("div", undefined, "case-meta");
-  const time = element("time", date.format(new Date(timestamp)));
-  time.dateTime = timestamp;
   const buyerAction = stage === "awaiting_buyer";
+  // Polling Taskmarket can advance updatedAt long after the jury ruled.
+  const updated = !row.settlementTx && !buyerAction;
+  const time = element("time", (updated ? "Updated " : "") + date.format(new Date(timestamp)));
+  time.dateTime = timestamp;
   const fileIssue = claimFileIssue(ms);
   let category = inProgress ? "Case in progress" : "Final jury decision";
   if (!inProgress && ms.length && ms.every(m => m.entryIssue)) category = "Bounty eligibility decision";
@@ -245,7 +247,7 @@ function caseCard({row, stage, ms, inProgress, stale, submissionClosedAt, note, 
       link("Verify requester settlement", network.tx + row.settlementTx));
     detail.append(link("View evaluator timeout", network.tx + row.timeoutTx));
   }
-  const completeReceipt = renderSettlement(detail,row,network.tx,network.token);
+  const completeReceipt = renderSettlement(detail,row,network.tx,network.token,card);
   if (row.settlementTx && !completeReceipt) {
     detail.append(element("p", money(row.amountUnits, network.token) +
       (row.settlementKind === "refund" ? " refunded to the requester" : " paid to the worker")),
